@@ -1,0 +1,15 @@
+{
+  "name": "fsharp-wasm-saas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A SaaS boilerplate and a runnable demo: sign-in, a workspace shell, a data view, plans and settings, in F# compiled to WebAssembly GC",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "serve": "node build/serve.mjs",
+    "test:e2e": "node tests/e2e/saas.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.59.1"
+  }
+}
