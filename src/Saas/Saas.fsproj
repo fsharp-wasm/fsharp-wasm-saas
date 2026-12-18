@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The SaaS boilerplate as a TEA application: sign-in, the workspace in the shell of FSharp.Gui, a dashboard, a data view, plans and settings.  Library only: no host and no drawing;
+       the browser module (../Saas.Browser) and the tests plug it in.  Written in the subset fsharp-wasm compiles, so the same sources run under .NET and as WebAssembly GC. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>FSharp.Wasm.Saas</AssemblyName>
+    <RootNamespace>Saas</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Money.fs" />
+    <Compile Include="Auth.fs" />
+    <Compile Include="Plans.fs" />
+    <Compile Include="Customers.fs" />
+    <Compile Include="Model.fs" />
+    <Compile Include="Demo.fs" />
+    <Compile Include="View.fs" />
+    <Compile Include="App.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Frame/FSharp.Wasm.Frame.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Icons/FSharp.Wasm.Icons.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Tea/FSharp.Graphics.Tea.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.SceneDsl/FSharp.Graphics.SceneDsl.fsproj" />
+    <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Icons/FSharp.Graphics.Icons.fsproj" />
+    <ProjectReference Include="../../lib/gui/src/FSharp.Gui/FSharp.Gui.fsproj" />
+    <ProjectReference Include="../../lib/gui/src/FSharp.Gui.Charts/FSharp.Gui.Charts.fsproj" />
+  </ItemGroup>
+</Project>
