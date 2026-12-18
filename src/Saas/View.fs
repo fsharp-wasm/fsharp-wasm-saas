@@ -326,7 +326,8 @@ module View =
             DrawerOpen = m.Drawer
             OnDrawer = (fun o -> ui.Send(Drawer o))
             Left = [ { Text = sub.Name + (if m.Subscription.Cadence = Yearly then ", yearly" else ", monthly"); Tone = Shell.Neutral } ]
-            Right = (if m.Said = "" then [] else [ { Text = m.Said; Tone = Shell.Good } ]) }
+            Right = (if m.Said = "" then [] else [ { Text = m.Said; Tone = Shell.Good } ])
+            Announce = m.Said }
 
     let private workspace (ui: Ui<Msg>) (m: Model) (window: Vec2) (user: User) : Scene =
         let shell = frame ui m window user

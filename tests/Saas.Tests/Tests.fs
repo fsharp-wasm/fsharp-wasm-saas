@@ -407,6 +407,13 @@ let scene =
             text app wide "wrong-one"
             key app wide "Enter"
             Expect.equal (said ()) (Some(Auth.message WrongCredentials, Live.Assertive)) "the refusal is louder, and the only thing said"
+        testCase "what the workspace says in its status line is announced politely, on a phone too" <| fun () ->
+            let app = newApp ()
+            let announced (window: Vec2) = nodesOf app window |> Array.filter (fun s -> s.Live <> Live.Off) |> Array.map (fun s -> s.Name, s.Live)
+            enter app wide owner
+            Expect.equal (announced wide) [| "Signed in.", Live.Polite |] "heard once the workspace is there"
+            let phone = Vec2.create 390.0f 780.0f
+            Expect.equal (announced phone) [| "Signed in.", Live.Polite |] "the phone has no status bar and the same live region"
         testCase "the sections of the shell lead to their pages, and sign out leads back" <| fun () ->
             let app = newApp ()
             enter app wide owner
