@@ -21,7 +21,7 @@ JavaScript only forwards pointer, wheel, key, text and size events. The product'
 
 - **Identity** (`Auth`): a *provider* is a function from credentials to a user or a reason (`Credentials -> Result<User, AuthError>`); the product checks that the address and the password are well formed and that
   attempts remain (five failures and it stops asking), then asks the provider. The page says the same thing for a wrong address and a wrong password, so it does not tell who has an account. The error is a
-  live region, so that a screen reader hears it, and its place is fixed, so the card does not jump.
+  live region, so that a screen reader hears it (a sign-out is said politely in the same place), and its place is fixed, so the card does not jump. The status line of the workspace is announced too.
 - **Roles** (`Owner`, `Admin`, `Member`, `Viewer`) and the permissions they hold: billing is the owner's, members are the owner's and an admin's, data is edited by all but a viewer. The pages ask `Auth.can`; a control that
   a role may not use is off.
 - **Plans** (`Plans`): Free, Pro and Team, priced by the seat in whole cents, a year paid at once with 20 % off, and a move to another plan **refused with the reason** (`TooManySeats`, `TooManyProjects`,
@@ -59,7 +59,7 @@ node tests/e2e/saas.mjs                  # the module driven in Chromium (npm in
 The compiler is not part of this repository: `build/build.sh` takes a release binary (`FSHARP_WASM_BIN`) or a checkout of [fsharp-wasm](https://github.com/fsharp-wasm/fsharp-wasm) (`FSHARP_WASM_DIR`, with
 `FSHARP_COMPILER` as the compiler's README says). `wasm-tools` must be on the `PATH`.
 
-Measured 2026-12-18: 61 tests under .NET, 38 checks of the compiled module in Chromium, the module 491 727 bytes uncompressed. The checks include that a pass of the update takes under 50 ms; no frame
+Measured 2026-12-18: 63 tests under .NET, 38 checks of the compiled module in Chromium, the module 492 141 bytes uncompressed. The checks include that a pass of the update takes under 50 ms; no frame
 rate has been measured yet.
 
 | path | what it is |
@@ -76,7 +76,7 @@ rate has been measured yet.
   with the page. A real provider answers later than a page can wait: that asks for a host that runs commands (`Host` of `FSharp.Gui` has none yet), and the demo's provider answers at once.
 - **Sign-up, a forgotten password, two-factor and an invitation** are not built; neither is a payment (a plan is bought by pressing a button).
 - The module is a canvas, so what a screen reader reads is the semantic tree (roles, names, values, a live region for the sign-in error), which is built and tested, **not yet put into the page** as an accessible
-  DOM beside the canvas. The status line at the bottom of the shell is not announced either (the shell's status region has no text and no live setting).
+  DOM beside the canvas.
 - A label does not wrap (`FSharp.Gui` has no paragraph widget): the texts are written short. The centre of the donut shows `1800` where the rest of the page says `1,800` (the plot of `FSharp.Graphics` formats it).
 - Customers cannot be added, edited or deleted; a row is selected and shown, not opened.
 - On a phone the customer grid scrolls sideways (its columns are wider than the window); the navigation, the cards and the forms are laid out for the narrow window, the grid is not narrower.
