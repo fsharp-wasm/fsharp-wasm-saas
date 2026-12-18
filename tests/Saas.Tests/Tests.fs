@@ -388,12 +388,25 @@ let scene =
             text app wide "wrong-one"
             key app wide "Enter"
             Expect.equal app.Model.Error (Some WrongCredentials) "refused"
-            let said = nodesOf app wide |> Array.tryFind (fun s -> s.Id = "signin/error")
+            let said = nodesOf app wide |> Array.tryFind (fun s -> s.Id = "signin/message")
             Expect.equal (said |> Option.map (fun s -> s.Name, s.Live)) (Some(Auth.message WrongCredentials, Live.Assertive)) "the card says why, and a screen reader hears it at once"
             Expect.equal app.State.Focus (Some(Field.id Password)) "the password has the focus again"
             text app wide admin.Password
             key app wide "Enter"
             Expect.equal (app.Model.User |> Option.map (fun u -> u.Role)) (Some Admin) "in"
+        testCase "after a sign-out the sign-in page says so, politely, and a refusal says its own thing instead" <| fun () ->
+            let app = newApp ()
+            let said () = nodesOf app wide |> Array.tryFind (fun s -> s.Id = "signin/message") |> Option.map (fun s -> s.Name, s.Live)
+            Expect.isNone (said ()) "a page that has not been signed out of says nothing"
+            enter app wide owner
+            click app wide "shell/nav/signout"
+            Expect.equal (said ()) (Some("Signed out.", Live.Polite)) "heard, not interrupting"
+            click app wide (Field.id Email)
+            text app wide owner.Email
+            click app wide (Field.id Password)
+            text app wide "wrong-one"
+            key app wide "Enter"
+            Expect.equal (said ()) (Some(Auth.message WrongCredentials, Live.Assertive)) "the refusal is louder, and the only thing said"
         testCase "the sections of the shell lead to their pages, and sign out leads back" <| fun () ->
             let app = newApp ()
             enter app wide owner

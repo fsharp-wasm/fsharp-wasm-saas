@@ -80,10 +80,15 @@ module View =
         let w = min 400.0f (window.X - 2.0f * pad)
         let cw = w - 40.0f
         let masked = if m.Reveal then m.Password else System.String('*', m.Password.Length)
-        // what is wrong is said to the screen reader at once, where the sighted person sees the pill
+        // what is wrong is said to the screen reader at once, where the sighted person sees the pill; what was done (the sign-out) is said politely, and an error replaces it
+        let message =
+            match m.Error, m.Said with
+            | Some e, _ -> Some(Auth.message e, Live.Assertive, Shell.Alert)
+            | None, said when said <> "" -> Some(said, Live.Polite, Shell.Info)
+            | None, _ -> None
         let error =
-            match m.Error with
-            | Some e -> let message = Auth.message e in Semantic({ Semantics.create "signin/error" Role.StaticText message with Live = Live.Assertive }, fst (Shell.pill ui { Text = message; Tone = Shell.Alert }))
+            match message with
+            | Some(text, live, tone) -> Semantic({ Semantics.create "signin/message" Role.StaticText text with Live = live }, fst (Shell.pill ui { Text = text; Tone = tone }))
             | None -> Empty
         // the line is there before the error is: the card does not jump when it shows
         let errorSlot = Group [ rectangle { bounds 0.0f 0.0f 1.0f 24.0f; fill Color.Transparent }; error ]
