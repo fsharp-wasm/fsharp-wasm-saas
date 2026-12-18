@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Saas/Saas.fsproj" />
+  <Project Path="src/Saas.Browser/Saas.Browser.fsproj" />
+  <Project Path="tests/Saas.Tests/Saas.Tests.fsproj" />
+</Solution>
