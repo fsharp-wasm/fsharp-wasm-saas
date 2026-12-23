@@ -33,4 +33,4 @@ module Demo =
           Subscription = { Plan = Pro; Cadence = Monthly }
           Customers = Customers.make 1800 11u }
 
-    let env : Env = { Provider = provider; Hints = credentials; Workspace = workspace }
+    let env : Env = { Provider = provider; Hints = credentials; Download = (fun _ _ -> ()); Workspace = workspace }

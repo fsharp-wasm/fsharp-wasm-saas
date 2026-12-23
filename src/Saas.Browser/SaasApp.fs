@@ -19,7 +19,7 @@ open Saas
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    let app = App.start text Demo.env Gfx.now
+    let app = App.start text { Demo.env with Download = fun name text -> Browser.Files.download name "text/csv" text } Gfx.now
     let mutable seen = -1
 
     member _.App = app

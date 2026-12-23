@@ -144,6 +144,26 @@ let customerTests =
 let rowTests =
     let names (rows: int[]) = rows |> Array.map (fun i -> customers.[i].Name)
     testList "The rows of the data view" [
+        testCase "Export hands the file of the view to the host and says so in the status bar" <| fun () ->
+            let files = ResizeArray<string * string>()
+            let env = { Demo.env with Download = fun name text -> files.Add((name, text)) }
+            let m = Model.init Demo.workspace |> fun m -> Model.update env m (Filter (Some Trial))
+            let m = Model.update env m Export
+            Expect.equal files.Count 1 "one file"
+            Expect.equal (fst files.[0]) "customers.csv" "named"
+            Expect.equal (snd files.[0]) (Customers.csv Demo.workspace.Customers m.Rows) "with the rows of the view"
+            Expect.stringStarts m.Said "Exported" "and the status bar says so"
+        testCase "the data view as a CSV file: the header, the rows of the view in its order, and what is read back is what the view shows" <| fun () ->
+            let shown = Customers.rows customers "acme" (Some Active) (Some(3, false))
+            let text = Customers.csv customers shown
+            let back = (match FSharp.Wasm.Data.Csv.parse text with Ok r -> r | Error e -> failwith e)
+            Expect.equal back.[0] [| "Name"; "Email"; "Plan"; "Status"; "Seats"; "MRR cents"; "Since"; "Country" |] "the header"
+            Expect.equal (back.Length - 1) shown.Length "a record for each row of the view"
+            Expect.isTrue (shown.Length > 1) "there is something to compare"
+            Expect.equal back.[1].[0] customers.[shown.[0]].Name "the first row is the first of the view"
+            Expect.equal back.[1].[5] (string (Customers.mrr customers.[shown.[0]])) "the amount in cents"
+            Expect.isTrue (back |> Array.skip 1 |> Array.forall (fun r -> r.[3] = "Active")) "the filter is kept"
+            Expect.equal (back |> Array.skip 1 |> Array.map (fun r -> int64 r.[5]) |> Array.pairwise |> Array.forall (fun (a, b) -> a >= b)) true "and the order: the amount down"
         testCase "no query, no status: every customer, by name" <| fun () ->
             let rows = Customers.rows customers "" None None
             Expect.equal rows.Length customers.Length "all"

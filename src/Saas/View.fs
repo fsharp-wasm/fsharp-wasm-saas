@@ -176,7 +176,8 @@ module View =
         let search = TextField.viewNamed ui (Field.id Search) "Search customers" ignore { Value = m.Search; Placeholder = "Search by name or email"; Width = (if phone then w else 280.0f) }
         let chips = row { gap 8; children [ chip "All" None; chip "Active" (Some Active); chip "Trial" (Some Trial); chip "Churned" (Some Churned) ] }
         let count = Label.view ui Label.Muted (Format.count (int64 m.Rows.Length) + " of " + Format.count (int64 cs.Length) + " customers")
-        let bar = if phone then column { gap 8; child search; child chips; child count } else row { gap 12; align Center; child search; child chips; child count }
+        let export = button ui "customers/export" "Export CSV" Button.Secondary ValueNone (m.Rows.Length > 0) Export
+        let bar = if phone then column { gap 8; child search; child chips; child export; child count } else row { gap 12; align Center; child search; child chips; child export; child count }
         let barH = measure ui bar
         let detail =
             match Model.selected m with

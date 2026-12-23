@@ -1,6 +1,7 @@
 namespace Saas
 
 open System
+open FSharp.Wasm.Frame
 
 type Status =
     | Active
@@ -119,8 +120,6 @@ module Customers =
         | 4 -> monthLabel c.Since
         | _ -> c.Country
 
-    let private contains (text: string) (part: string) : bool = text.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0
-
     let private planRank (p: PlanId) : int =
         match p with
         | Free -> 0
@@ -133,28 +132,56 @@ module Customers =
         | Trial -> 1
         | Churned -> 2
 
-    let private byName (a: Customer) (b: Customer) : int =
-        let c = String.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)
-        if c <> 0 then c else compare a.Id b.Id
+    let private fail (r: Result<Table, string>) : Table = (match r with Ok t -> t | Error e -> failwith e)
 
-    /// The order of the rows: by a column (the money by the amount, the months by their number, not by their text), and by name where it does not decide.
-    let private compareBy (col: int) (a: Customer) (b: Customer) : int =
-        let c =
-            match col with
-            | 0 -> compare (planRank a.Plan) (planRank b.Plan)
-            | 1 -> compare (statusRank a.Status) (statusRank b.Status)
-            | 2 -> compare a.Seats b.Seats
-            | 3 -> compare (mrr a) (mrr b)
-            | 4 -> compare a.Since b.Since
-            | _ -> String.Compare(a.Country, b.Country, StringComparison.Ordinal)
-        if c <> 0 then c else byName a b
+    /// The customers as a table, one row each, in the order of `cs`: what the data view sorts, filters and exports.  `Row` is the place in `cs`; the plan and the status are ranks (the order
+    /// the data view sorts them in), the name is also kept in capitals (`NameKey`: names are ordered without regard to case).
+    let table (cs: Customer[]) : Table =
+        fail (Table.make [ "Row", Ints(Array.init cs.Length int64)
+                           "Id", Ints(cs |> Array.map (fun c -> int64 c.Id))
+                           "Name", Texts(cs |> Array.map (fun c -> c.Name))
+                           "NameKey", Texts(cs |> Array.map (fun c -> c.Name.ToUpperInvariant()))
+                           "Email", Texts(cs |> Array.map (fun c -> c.Email.ToUpperInvariant()))
+                           "Country", Texts(cs |> Array.map (fun c -> c.Country))
+                           "Plan", Ints(cs |> Array.map (fun c -> int64 (planRank c.Plan)))
+                           "Status", Ints(cs |> Array.map (fun c -> int64 (statusRank c.Status)))
+                           "Seats", Ints(cs |> Array.map (fun c -> int64 c.Seats))
+                           "Mrr", Ints(cs |> Array.map mrr)
+                           "Since", Ints(cs |> Array.map (fun c -> int64 c.Since)) ])
+
+    /// The columns of the data view in the table, by their place there.
+    let private sortColumn (col: int) : string =
+        match col with
+        | 0 -> "Plan"
+        | 1 -> "Status"
+        | 2 -> "Seats"
+        | 3 -> "Mrr"
+        | 4 -> "Since"
+        | _ -> "Country"
 
     /// The rows that the data view shows: the places in `cs` of the customers whose name or email has `query` in it and whose status is `status`, in the order of `sort` (a column and whether it
-    /// goes up; none: by name).
+    /// goes up; none: by name).  The columns decide first, then the name, then the number of the customer; going down turns all of it round.
     let rows (cs: Customer[]) (query: string) (status: Status option) (sort: (int * bool) option) : int[] =
-        let q = query.Trim()
-        let kept = [| for i in 0 .. cs.Length - 1 do if (q = "" || contains cs.[i].Name q || contains cs.[i].Email q) && (Option.isNone status || status = Some cs.[i].Status) then i |]
-        match sort with
-        | Some(col, true) -> kept |> Array.sortWith (fun x y -> compareBy col cs.[x] cs.[y])
-        | Some(col, false) -> kept |> Array.sortWith (fun x y -> compareBy col cs.[y] cs.[x])
-        | None -> kept |> Array.sortWith (fun x y -> byName cs.[x] cs.[y])
+        let t = table cs
+        let q = query.Trim().ToUpperInvariant()
+        let name, email, st = Table.texts "NameKey" t, Table.texts "Email" t, Table.ints "Status" t
+        let want = (match status with Some s -> int64 (statusRank s) | None -> -1L)
+        let kept = t |> Table.filter (fun i -> (q = "" || name.[i].Contains q || email.[i].Contains q) && (want < 0L || st.[i] = want))
+        let keys =
+            match sort with
+            | Some(col, up) -> let o = (if up then Asc else Desc) in [ sortColumn col, o; "NameKey", o; "Id", o ]
+            | None -> [ "NameKey", Asc; "Id", Asc ]
+        Table.ints "Row" (fail (Table.sortBy keys kept)) |> Array.map int
+
+    /// The customers of the data view as a CSV file: the rows `rows` (the places in `cs` that the view shows now), the columns of the view, what the amounts say in cents.
+    let csv (cs: Customer[]) (rows: int[]) : string =
+        let all =
+            fail (Table.make [ "Name", Texts(cs |> Array.map (fun c -> c.Name))
+                               "Email", Texts(cs |> Array.map (fun c -> c.Email))
+                               "Plan", Texts(cs |> Array.map (fun c -> (Plans.find c.Plan).Name))
+                               "Status", Texts(cs |> Array.map (fun c -> statusName c.Status))
+                               "Seats", Ints(cs |> Array.map (fun c -> int64 c.Seats))
+                               "MRR cents", Ints(cs |> Array.map mrr)
+                               "Since", Texts(cs |> Array.map (fun c -> monthLabel c.Since))
+                               "Country", Texts(cs |> Array.map (fun c -> c.Country)) ])
+        Table.toCsv (Table.take rows all)

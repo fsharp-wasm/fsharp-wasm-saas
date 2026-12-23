@@ -98,6 +98,10 @@ try {
   check('a status chip keeps the customers of that status', trials > 0 && trials < 1800, String(trials));
   await click(BUTTON, 0);
   check('"All" brings them all back', (await ex('rowsShown')) === 1800);
+  const [file] = await Promise.all([page.waitForEvent('download'), click(BUTTON, 4)]);
+  const csv = (await import('node:fs')).readFileSync(await file.path(), 'utf8');
+  check('Export CSV hands the person customers.csv', file.suggestedFilename() === 'customers.csv', file.suggestedFilename());
+  check('with the header and a record for each customer of the view', csv.startsWith('Name,Email,Plan,Status,Seats,MRR cents,Since,Country\r\n') && csv.split('\r\n').length === 1802, String(csv.split('\r\n').length));
   const [gx, gy] = await (async () => { const x = await ex('probeX', GRID, 0); return [x, await ex('probeY', GRID, 0)]; })();
   const header = async (col) => { const b = await box(); await page.mouse.click(b.x + gx + GRID_METRICS.headerWidth + col * GRID_METRICS.column + GRID_METRICS.column / 2, b.y + gy + GRID_METRICS.header / 2); await page.waitForTimeout(250); };
   await header(MRR);
