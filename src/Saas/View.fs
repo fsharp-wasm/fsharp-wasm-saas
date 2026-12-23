@@ -70,10 +70,17 @@ module View =
         Group [ rectangle { bounds 0.0f 0.0f side side; radius (side * 0.25f); fill ui.Theme.Accent }
                 shift (side * 0.2f) (side * 0.2f) (drawn Lucide.cloud (side * 0.6f) ui.Theme.OnAccent) ]
 
+    /// A text field of the product: its text as it is shown (a hidden password is stars of the same length, so the caret and the selection are at the same places), with the caret and the selection of
+    /// its line of text; a press places the caret and a drag extends the selection.
+    let private input (ui: Ui<Msg>) (m: Model) (f: Field) (name: string) (placeholder: string) (shown: string) (w: float32) : Scene =
+        let b = Model.buf m f
+        TextField.viewEditing ui (Field.id f) name ignore (fun i extend -> ui.Send(Caret(f, i, extend)))
+            { Value = shown; Placeholder = placeholder; Width = w; Height = 0.0f; Caret = b.Caret; Anchor = b.Anchor; Active = false }
+
     let private field (ui: Ui<Msg>) (m: Model) (f: Field) (label: string) (shown: string) (w: float32) : Scene =
         column { gap 6
                  child (Label.view ui Label.Caption label)
-                 child (TextField.viewNamed ui (Field.id f) label ignore { Value = shown; Placeholder = ""; Width = w }) }
+                 child (input ui m f label "" shown w) }
 
     let private signIn (ui: Ui<Msg>) (env: Env) (m: Model) (window: Vec2) : Scene =
         let th = ui.Theme
@@ -173,7 +180,7 @@ module View =
         let phone = w < 520.0f
         let chip (label: string) (status: Status option) =
             button ui ("customers/status/" + label) label (if m.StatusFilter = status then Button.Primary else Button.Secondary) ValueNone true (Filter status)
-        let search = TextField.viewNamed ui (Field.id Search) "Search customers" ignore { Value = m.Search; Placeholder = "Search by name or email"; Width = (if phone then w else 280.0f) }
+        let search = input ui m Search "Search customers" "Search by name or email" m.Search (if phone then w else 280.0f)
         let chips = row { gap 8; children [ chip "All" None; chip "Active" (Some Active); chip "Trial" (Some Trial); chip "Churned" (Some Churned) ] }
         let count = Label.view ui Label.Muted (Format.count (int64 m.Rows.Length) + " of " + Format.count (int64 cs.Length) + " customers")
         let export = button ui "customers/export" "Export CSV" Button.Secondary ValueNone (m.Rows.Length > 0) Export

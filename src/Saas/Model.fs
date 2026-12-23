@@ -1,6 +1,7 @@
 namespace Saas
 
 open FSharp.Math
+open FSharp.Wasm.Edit
 open FSharp.Gui
 
 type Page =
@@ -35,7 +36,14 @@ type Workspace =
       Customers: Customer[] }
 
 /// What the host gives the product to run on: who may sign in (`Provider`), which accounts the sign-in page offers (the demo's; a product offers none), what it does with a file it makes (`Download`: a name and the text; a browser hands it to the person), and the workspace.
-type Env = { Provider: Auth.Provider; Hints: Credentials list; Download: string -> string -> unit; Workspace: Workspace }
+/// What the product asks of its host: the provider of the sign-in, the demo accounts, a file to save, the clipboard (a copy puts text on it; a paste asks for its text, which comes back as `Pasted`) and the data.
+type Env =
+    { Provider: Auth.Provider
+      Hints: Credentials list
+      Download: string -> string -> unit
+      Copy: string -> unit
+      Paste: Field -> unit
+      Workspace: Workspace }
 
 type Preferences = { Name: string; Dark: bool; ProductEmails: bool; WeeklyDigest: bool }
 
@@ -48,6 +56,10 @@ type Model =
       Failures: int
       Error: AuthError option
       Page: Page
+      /// Shift is held: the host's `UiState` tracks it and tells the product
+      Shift: bool
+      /// the caret and the anchor of the field that was last written into: another field starts with its caret at the end
+      Cursor: (Field * int * int) option
       Window: Vec2
       Drawer: bool
       Scroll: float32
@@ -73,6 +85,10 @@ type Msg =
     | Gui of UiMsg
     | Fit of Vec2
     | Typed of Field * string
+    /// a press or a drag in a field put the caret at a character boundary (and, dragging, extended the selection)
+    | Caret of Field * int * bool
+    /// the text the host's clipboard held, for the field that asked for it
+    | Pasted of Field * string
     | Pressed of Field option * string
     | Fill of Credentials
     | Reveal of bool
@@ -102,7 +118,7 @@ module Model =
 
     let init (w: Workspace) : Model =
         { User = None; Email = ""; Password = ""; Reveal = false; Failures = 0; Error = None
-          Page = Dashboard; Window = Vec2.zero; Drawer = false; Scroll = 0.0f
+          Page = Dashboard; Shift = false; Cursor = None; Window = Vec2.zero; Drawer = false; Scroll = 0.0f
           Workspace = w; Rows = Customers.rows w.Customers "" None None; Search = ""; StatusFilter = None; Sort = None; Grid = Grid.start
           Subscription = w.Subscription; Billing = w.Subscription.Cadence; Refused = None
           Preferences = { Name = ""; Dark = true; ProductEmails = true; WeeklyDigest = false }
@@ -125,13 +141,37 @@ module Model =
 
     let private limited (n: int) (s: string) : string = if s.Length > n then s.Substring(0, n) else s
 
-    /// A field after an edit: what the edit makes of its text.
-    let private edit (f: Field) (change: string -> string) (m: Model) : Model =
+    let private textOf (m: Model) (f: Field) : string =
         match f with
-        | Email -> { m with Email = limited 254 (change m.Email); Error = None }
-        | Password -> { m with Password = limited 128 (change m.Password); Error = None }
-        | Search -> refresh { m with Search = limited searchLimit (change m.Search) }
-        | Name -> { m with Preferences = { m.Preferences with Name = limited nameLimit (change m.Preferences.Name) } }
+        | Email -> m.Email
+        | Password -> m.Password
+        | Search -> m.Search
+        | Name -> m.Preferences.Name
+
+    let private limitOf (f: Field) : int =
+        match f with
+        | Email -> 254
+        | Password -> 128
+        | Search -> searchLimit
+        | Name -> nameLimit
+
+    /// The line of text of a field: its text with the caret and the selection that were last made in it (a field that was not written into yet has its caret at the end).
+    let buf (m: Model) (f: Field) : TextBuf =
+        let t = textOf m f
+        match m.Cursor with
+        | Some(g, caret, anchor) when g = f -> { Text = t; Caret = min caret t.Length; Anchor = min anchor t.Length }
+        | _ -> TextBuf.create t
+
+    /// A field after what its line of text became: the text as far as the field takes it, the caret and the selection kept, and what depends on the text (the rows of the search, the error of a
+    /// sign-in that is being written again) brought up to date.
+    let private store (f: Field) (b: TextBuf) (m: Model) : Model =
+        let t = limited (limitOf f) b.Text
+        let m = { m with Cursor = Some(f, min b.Caret t.Length, min b.Anchor t.Length) }
+        match f with
+        | Email -> { m with Email = t; Error = None }
+        | Password -> { m with Password = t; Error = None }
+        | Search -> refresh { m with Search = t }
+        | Name -> { m with Preferences = { m.Preferences with Name = t } }
 
     /// What was bought and what was chosen stay when the person goes (a server keeps them); what the person typed and where they were do not.
     let private signedOut (m: Model) : Model =
@@ -161,19 +201,33 @@ module Model =
             | Ok s -> { m with Subscription = s; Refused = None; Said = "Subscribed to " + (Plans.find target).Name + ", " + (if s.Cadence = Yearly then "billed yearly." else "billed monthly.") }
             | Error bs -> { m with Refused = Some(target, bs) }
 
-    /// A key of the keyboard in a text field: what is not text (Backspace, the space, Enter, Escape).  Typed characters are `Typed`.
+    /// A key of the keyboard in a text field: what is not text is the line's (`TextBuf.key`: the arrows, Backspace, Delete, Home, End, Ctrl for a word, Ctrl+A) or the field's own (Enter, Escape),
+    /// and the chords of the clipboard go to the host.  A hidden password is not put on the clipboard.  Typed characters are `Typed`.
     let private pressed (env: Env) (f: Field) (key: string) (m: Model) : Model =
+        let b = buf m f
+        let copyable = f <> Password || m.Reveal
         match f, key with
         | Password, "Enter" -> signIn env m
         | Email, "Enter" -> m
-        | Search, "Escape" -> edit Search (fun _ -> "") m
-        | _ -> edit f (TextEdit.apply false key) m
+        | Search, "Escape" -> store Search (TextBuf.create "") m
+        | _, "Ctrl+C" -> (if copyable && TextBuf.hasSelection b then env.Copy(TextBuf.selected b)); m
+        | _, "Ctrl+X" ->
+            if copyable then
+                let text, cut = TextBuf.cut b
+                (if text <> "" then env.Copy text)
+                store f cut m
+            else m
+        | _, "Ctrl+V" -> env.Paste f; m
+        | _ -> (match TextBuf.key m.Shift key b with Some next -> store f next m | None -> m)
 
     let update (env: Env) (m: Model) (msg: Msg) : Model =
         match msg with
+        | Gui(UiMsg.Shift v) -> { m with Shift = v }
         | Gui _ -> m
         | Fit size -> if same size m.Window then m else { m with Window = size }
-        | Typed(f, text) -> edit f (TextEdit.typed text) m
+        | Typed(f, text) -> store f (TextBuf.typed text (buf m f)) m
+        | Caret(f, i, extend) -> { m with Cursor = (let b = TextBuf.moveTo i extend (buf m f) in Some(f, b.Caret, b.Anchor)) }
+        | Pasted(f, text) -> store f (TextBuf.insert text (buf m f)) m
         | Pressed(Some f, key) -> pressed env f key m
         | Pressed(None, _) -> m
         | Fill c -> { m with Email = c.Email; Password = c.Password; Error = None }
