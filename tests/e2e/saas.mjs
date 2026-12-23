@@ -7,6 +7,7 @@ import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();
 const { browser, page, errors } = await launch();
+await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 const shot = process.env.SAAS_SHOTS ?? '';
 
 // what `probeX`/`probeY` count
@@ -67,6 +68,22 @@ try {
   await click(TEXT, 0);
   await type('mara@northwind.example');
   check('what is typed goes into the address', (await ex('emailLength')) === 22, String(await ex('emailLength')));
+  // a field is a line of text: a caret that moves, a selection, the clipboard
+  const caretOf = async () => [await ex('emailCaret'), await ex('emailAnchor')];
+  await press('Home');
+  check('Home puts the caret at the start of the address', JSON.stringify(await caretOf()) === '[0,0]', JSON.stringify(await caretOf()));
+  await type('x');
+  check('a character goes in at the caret, not at the end', (await ex('emailLength')) === 23 && JSON.stringify(await caretOf()) === '[1,1]', `${await ex('emailLength')} ${JSON.stringify(await caretOf())}`);
+  await page.keyboard.down('Shift'); await press('End'); await page.keyboard.up('Shift');
+  check('Shift and End select to the end', JSON.stringify(await caretOf()) === '[23,1]', JSON.stringify(await caretOf()));
+  await page.keyboard.press('Control+c'); await page.waitForTimeout(250);
+  check('Ctrl+C puts the selection on the clipboard', (await page.evaluate(() => navigator.clipboard.readText())) === 'mara@northwind.example', JSON.stringify(await page.evaluate(() => navigator.clipboard.readText())));
+  await press('Backspace');
+  check('Backspace takes the selection away', (await ex('emailLength')) === 1 && JSON.stringify(await caretOf()) === '[1,1]', `${await ex('emailLength')} ${JSON.stringify(await caretOf())}`);
+  await page.keyboard.press('Control+v'); await page.waitForTimeout(300);
+  check('Ctrl+V puts it back at the caret', (await ex('emailLength')) === 23, String(await ex('emailLength')));
+  await press('Home'); await press('Delete');
+  check('Home and Delete take the extra character off the start: the address is as it was', (await ex('emailLength')) === 22 && JSON.stringify(await caretOf()) === '[0,0]', `${await ex('emailLength')} ${JSON.stringify(await caretOf())}`);
   await click(TEXT, 1);
   await type('wrong-pass');
   check('and into the password, which is drawn as stars', (await ex('passwordLength')) === 10);

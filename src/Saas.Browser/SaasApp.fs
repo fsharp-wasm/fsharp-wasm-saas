@@ -5,6 +5,7 @@
 ///   onWheel(dx, dy)
 ///   onKey(kind)                     kind 0 down, 1 up; the key name is fetched with Gfx.pendingKey
 ///   onText()                        what the person typed (the character, as the platform made it), fetched with Gfx.pendingKey
+///   onChord()                       a chord (Ctrl+C, Ctrl+V, Ctrl+Left ...), fetched with Gfx.pendingKey: the keys of a line of text and the clipboard's
 ///   frame(nowMs)                    build, resolve, draw (when the product changed, an event was taken: see CanvasHost.Frame)
 module Saas.Browser.SaasApp
 
@@ -13,18 +14,38 @@ open FSharp.Graphics.Core
 open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
 open FSharp.Gui
+open FSharp.Wasm.Edit
 open Saas
 
 /// All mutable state of the page, in one object (a module-level `let mutable` is a wasm global; this keeps it together).
 type Page() =
     let text = CanvasTextEngine() :> ITextEngine
     let host = CanvasHost text
-    let app = App.start text { Demo.env with Download = fun name text -> Browser.Files.download name "text/csv" text } Gfx.now
+    // the clipboard answers later: what it held comes back as a message of the product, for the field that asked
+    let mutable dispatch : Msg -> unit = ignore
+    let env =
+        { Demo.env with
+            Download = (fun name text -> Browser.Files.download name "text/csv" text)
+            Copy = (fun t -> Browser.Clipboard.writeText t ignore ignore)
+            Paste = (fun f -> Browser.Clipboard.readText (fun t -> dispatch (Pasted(f, t))) ignore) }
+    let app = App.start text env Gfx.now
+    do dispatch <- app.Dispatch
     let mutable seen = -1
 
     member _.App = app
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
+
+    /// A chord of the host.  The field that has the focus knows what it holds, so the clipboard's chords are keys of the product (it puts a selection on the clipboard through `Env.Copy` and asks for
+    /// a paste through `Env.Paste`); the others are keys of the line of text.
+    member this.Chord(name: string) =
+        let key =
+            match TextBuf.chord name with
+            | Chord.Copy -> "Ctrl+C"
+            | Chord.Cut -> "Ctrl+X"
+            | Chord.Paste -> "Ctrl+V"
+            | Chord.Press k -> k
+        this.Input(KeyDown key) |> ignore
     member _.Size = Vec2.create host.Width host.Height
     member _.Frame(nowMs: float) =
         // the product changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
@@ -82,6 +103,9 @@ let onKey (kind: int) : unit =
 [<CompiledName("onText")>]
 let onText () : unit = page.Input(TextInput(Gfx.pendingKey ())) |> ignore
 
+[<CompiledName("onChord")>]
+let onChord () : unit = page.Chord(Gfx.pendingKey ())
+
 [<CompiledName("frame")>]
 let frame (nowMs: float) : unit = page.Frame nowMs
 
@@ -119,6 +143,13 @@ let signInError () : int =
 /// How many characters the email, the password and the display name hold (a module cannot hand a string to its host).
 [<CompiledName("emailLength")>]
 let emailLength () : int = page.App.Model.Email.Length
+
+/// Where the caret of the address is, and where its selection started (equal when nothing is selected).
+[<CompiledName("emailCaret")>]
+let emailCaret () : int = (Model.buf page.App.Model Email).Caret
+
+[<CompiledName("emailAnchor")>]
+let emailAnchor () : int = (Model.buf page.App.Model Email).Anchor
 
 [<CompiledName("passwordLength")>]
 let passwordLength () : int = page.App.Model.Password.Length

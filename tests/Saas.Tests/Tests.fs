@@ -215,6 +215,43 @@ let signIn =
             Expect.equal (fresh () |> send [ Typed(Email, String.replicate 300 "a") ]).Email.Length 254 "an address is at most 254 characters"
             Expect.equal (fresh () |> send [ Typed(Name, String.replicate 100 "n") ]).Preferences.Name.Length Model.nameLimit "a name is limited"
             Expect.equal (fresh () |> send [ Pressed(None, "a") ]).Email "" "a key with no field is nothing"
+        testCase "a field is a line of text: the caret moves and the selection grows, a character goes in at the caret, Shift extends, Ctrl goes by word, Ctrl+A selects all" <| fun () ->
+            let m = fresh () |> send (typed Email "mara@x.io")
+            let at (m: Model) = (Model.buf m Email).Caret, (Model.buf m Email).Anchor
+            Expect.equal (at m) (9, 9) "the caret is at the end of what was typed"
+            let m1 = m |> send [ Pressed(Some Email, "Left"); Pressed(Some Email, "Left"); Typed(Email, "!") ]
+            Expect.equal m1.Email "mara@x.!io" "typed at the caret, not at the end"
+            Expect.equal (at m1) (8, 8) "the caret is after the new character"
+            let m2 = { m1 with Shift = true } |> send [ Pressed(Some Email, "Left"); Pressed(Some Email, "Left") ]
+            Expect.equal (at m2) (6, 8) "Shift extends the selection"
+            Expect.equal ({ m2 with Shift = false } |> send [ Typed(Email, "Q") ]).Email "mara@xQio" "a character replaces the selection"
+            Expect.equal (m |> send [ Pressed(Some Email, "Ctrl+A"); Pressed(Some Email, "Delete") ]).Email "" "Ctrl+A and Delete empty the field"
+            Expect.equal (m |> send [ Pressed(Some Email, "Ctrl+Backspace") ]).Email "mara@x." "Ctrl+Backspace takes a word"
+            Expect.equal (m |> send [ Caret(Email, 2, false); Typed(Email, "-") ]).Email "ma-ra@x.io" "a press in the field places the caret"
+            let dragged = m |> send [ Caret(Email, 1, false); Caret(Email, 4, true) ]
+            Expect.equal (at dragged) (4, 1) "a drag extends the selection from the press"
+            Expect.equal (fresh () |> send (typed Email "ab" @ typed Search "cd" @ [ Pressed(Some Email, "Left"); Typed(Email, "x") ])).Email "axb" "each field keeps to its own caret: the one that is written into is where the caret is"
+            Expect.equal (Model.buf (fresh () |> send (typed Email "ab" @ typed Search "cd")) Email).Caret 2 "another field that has not been written into since starts at its end (and not at the caret of the other)"
+        testCase "the clipboard: a copy puts the selection on it, a cut takes it away, a paste is one line at the caret; a hidden password is never copied" <| fun () ->
+            let copied = ResizeArray<string>()
+            let pasteFor = ResizeArray<Field>()
+            let env = { Demo.env with Copy = copied.Add; Paste = pasteFor.Add }
+            let send (msgs: Msg list) (m: Model) = msgs |> List.fold (Model.update env) m
+            let m = fresh () |> send (typed Email "mara@x.io" @ [ Pressed(Some Email, "Ctrl+A") ])
+            m |> send [ Pressed(Some Email, "Ctrl+C") ] |> ignore
+            Expect.equal (List.ofSeq copied) [ "mara@x.io" ] "the selection went to the host"
+            let cut = m |> send [ Pressed(Some Email, "Ctrl+X") ]
+            Expect.equal (cut.Email, List.ofSeq copied) ("", [ "mara@x.io"; "mara@x.io" ]) "a cut copies and empties"
+            m |> send [ Pressed(Some Email, "Ctrl+V") ] |> ignore
+            Expect.equal (List.ofSeq pasteFor) [ Email ] "a paste asks the host, for the field that asked"
+            let pasted = cut |> send [ Pasted(Email, "a\r\nb") ]
+            Expect.equal pasted.Email "a b" "what comes back is one line, at the caret"
+            copied.Clear()
+            let pw = fresh () |> send (typed Password "secret" @ [ Pressed(Some Password, "Ctrl+A"); Pressed(Some Password, "Ctrl+C"); Pressed(Some Password, "Ctrl+X") ])
+            Expect.equal copied.Count 0 "nothing from a hidden password"
+            Expect.equal pw.Password "secret" "and it is not cut either"
+            let shown = fresh () |> send (typed Password "secret" @ [ Reveal true; Pressed(Some Password, "Ctrl+A"); Pressed(Some Password, "Ctrl+C") ])
+            Expect.equal (List.ofSeq copied) [ "secret" ] "a password that is shown may be copied"
         testCase "the demo's buttons fill the form, and typing again takes the old error away" <| fun () ->
             let m = fresh () |> send [ Fill { owner with Password = "wrong-one" }; SignIn ]
             Expect.isSome m.Error "refused"
