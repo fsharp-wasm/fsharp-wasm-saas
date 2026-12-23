@@ -201,24 +201,16 @@ module Model =
             | Ok s -> { m with Subscription = s; Refused = None; Said = "Subscribed to " + (Plans.find target).Name + ", " + (if s.Cadence = Yearly then "billed yearly." else "billed monthly.") }
             | Error bs -> { m with Refused = Some(target, bs) }
 
-    /// A key of the keyboard in a text field: what is not text is the line's (`TextBuf.key`: the arrows, Backspace, Delete, Home, End, Ctrl for a word, Ctrl+A) or the field's own (Enter, Escape),
-    /// and the chords of the clipboard go to the host.  A hidden password is not put on the clipboard.  Typed characters are `Typed`.
+    /// A key of the keyboard in a text field: what is not text is the line's (`TextBuf.key`: the arrows, Backspace, Delete, Home, End, Ctrl for a word, Ctrl+A) with the clipboard of the host
+    /// (`TextBuf.keyWith`), or the field's own (Enter, Escape).  A hidden password is never put on the clipboard, and not cut.  Typed characters are `Typed`.
     let private pressed (env: Env) (f: Field) (key: string) (m: Model) : Model =
-        let b = buf m f
-        let copyable = f <> Password || m.Reveal
+        let hidden = f = Password && not m.Reveal
         match f, key with
         | Password, "Enter" -> signIn env m
         | Email, "Enter" -> m
         | Search, "Escape" -> store Search (TextBuf.create "") m
-        | _, "Ctrl+C" -> (if copyable && TextBuf.hasSelection b then env.Copy(TextBuf.selected b)); m
-        | _, "Ctrl+X" ->
-            if copyable then
-                let text, cut = TextBuf.cut b
-                (if text <> "" then env.Copy text)
-                store f cut m
-            else m
-        | _, "Ctrl+V" -> env.Paste f; m
-        | _ -> (match TextBuf.key m.Shift key b with Some next -> store f next m | None -> m)
+        | _, ("Ctrl+C" | "Ctrl+X") when hidden -> m
+        | _ -> (match TextBuf.keyWith env.Copy (fun () -> env.Paste f) m.Shift key (buf m f) with Some next -> store f next m | None -> m)
 
     let update (env: Env) (m: Model) (msg: Msg) : Model =
         match msg with
