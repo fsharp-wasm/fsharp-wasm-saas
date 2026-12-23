@@ -34,8 +34,8 @@ type Workspace =
       Subscription: Subscription
       Customers: Customer[] }
 
-/// What the host gives the product to run on: who may sign in (`Provider`), which accounts the sign-in page offers (the demo's; a product offers none), and the workspace.
-type Env = { Provider: Auth.Provider; Hints: Credentials list; Workspace: Workspace }
+/// What the host gives the product to run on: who may sign in (`Provider`), which accounts the sign-in page offers (the demo's; a product offers none), what it does with a file it makes (`Download`: a name and the text; a browser hands it to the person), and the workspace.
+type Env = { Provider: Auth.Provider; Hints: Credentials list; Download: string -> string -> unit; Workspace: Workspace }
 
 type Preferences = { Name: string; Dark: bool; ProductEmails: bool; WeeklyDigest: bool }
 
@@ -82,6 +82,8 @@ type Msg =
     | Drawer of bool
     | Scrolled of float32
     | Filter of Status option
+    /// the customers of the data view, as they are shown now, as a CSV file
+    | Export
     | SortBy of int
     | GridState of Grid.State
     | Billed of Cadence
@@ -182,6 +184,9 @@ module Model =
         | Drawer open' -> { m with Drawer = open' }
         | Scrolled v -> { m with Scroll = v }
         | Filter s -> refresh { m with StatusFilter = s }
+        | Export ->
+            env.Download "customers.csv" (Customers.csv m.Workspace.Customers m.Rows)
+            { m with Said = "Exported " + string m.Rows.Length + (if m.Rows.Length = 1 then " customer" else " customers") + " as customers.csv." }
         | SortBy col -> sortBy col m
         | GridState s -> { m with Grid = s }
         | Billed c -> { m with Billing = c; Refused = None }
