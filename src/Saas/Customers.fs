@@ -134,11 +134,10 @@ module Customers =
 
     let private fail (r: Result<Table, string>) : Table = (match r with Ok t -> t | Error e -> failwith e)
 
-    /// The customers as a table, one row each, in the order of `cs`: what the data view sorts, filters and exports.  `Row` is the place in `cs`; the plan and the status are ranks (the order
+    /// The customers as a table, one row each, in the order of `cs`: what the data view sorts, filters and exports.  The plan and the status are ranks (the order
     /// the data view sorts them in), the name is also kept in capitals (`NameKey`: names are ordered without regard to case).
     let table (cs: Customer[]) : Table =
-        fail (Table.make [ "Row", Ints(Array.init cs.Length int64)
-                           "Id", Ints(cs |> Array.map (fun c -> int64 c.Id))
+        fail (Table.make [ "Id", Ints(cs |> Array.map (fun c -> int64 c.Id))
                            "Name", Texts(cs |> Array.map (fun c -> c.Name))
                            "NameKey", Texts(cs |> Array.map (fun c -> c.Name.ToUpperInvariant()))
                            "Email", Texts(cs |> Array.map (fun c -> c.Email.ToUpperInvariant()))
@@ -160,18 +159,16 @@ module Customers =
         | _ -> "Country"
 
     /// The rows that the data view shows: the places in `cs` of the customers whose name or email has `query` in it and whose status is `status`, in the order of `sort` (a column and whether it
-    /// goes up; none: by name).  The columns decide first, then the name, then the number of the customer; going down turns all of it round.
+    /// goes up; none: by name).  The columns decide first, then the name, then the number of the customer; going down turns all of it round (`Table.view`).
     let rows (cs: Customer[]) (query: string) (status: Status option) (sort: (int * bool) option) : int[] =
         let t = table cs
         let q = query.Trim().ToUpperInvariant()
         let name, email, st = Table.texts "NameKey" t, Table.texts "Email" t, Table.ints "Status" t
         let want = (match status with Some s -> int64 (statusRank s) | None -> -1L)
-        let kept = t |> Table.filter (fun i -> (q = "" || name.[i].Contains q || email.[i].Contains q) && (want < 0L || st.[i] = want))
-        let keys =
-            match sort with
-            | Some(col, up) -> let o = (if up then Asc else Desc) in [ sortColumn col, o; "NameKey", o; "Id", o ]
-            | None -> [ "NameKey", Asc; "Id", Asc ]
-        Table.ints "Row" (fail (Table.sortBy keys kept)) |> Array.map int
+        let keep (i: int) : bool = (q = "" || name.[i].Contains q || email.[i].Contains q) && (want < 0L || st.[i] = want)
+        match Table.view keep (sort |> Option.map (fun (col, up) -> sortColumn col, up)) [ "NameKey"; "Id" ] t with
+        | Ok found -> found
+        | Error e -> failwith e
 
     /// The customers of the data view as a CSV file: the rows `rows` (the places in `cs` that the view shows now), the columns of the view, what the amounts say in cents.
     let csv (cs: Customer[]) (rows: int[]) : string =
