@@ -33,39 +33,42 @@ type Page() =
     do dispatch <- app.Dispatch
     let mutable seen = -1
 
-    // what the product keeps, in the browser's storage: the switches and the subscription as one document that an autosave writes a moment after the last change, the customers that were made,
-    // changed or removed as one record each, written when it happens
-    let store = Browser.Stores.local |> Store.prefixed "saas/"
-    let saver = Autosaver(store, "settings", 300.0, 3000.0, 0)
+    // what the product keeps, in the store that the address of the page asks for (the browser's storage unless it says another): the switches and the subscription as one document (`Document`: it
+    // is opened, saved by itself a moment after the last change and when the page is left), the customers that were made, changed or removed as one record each, written when it happens
+    let store = Browser.Stores.ofLocation "saas/"
     let mutable settings = Model.settings app.Model
-    let mutable stamp = 0
-    let mutable told = ""
+    let mutable changes = 0
+    let kept =
+        Document(store, "settings", "settings", 300.0, 3000.0,
+                 (fun () ->
+                     let now = Model.settings app.Model
+                     if now <> settings then
+                         settings <- now
+                         changes <- changes + 1
+                     changes),
+                 (fun () -> Persist.encodeSettings settings),
+                 (fun text ->
+                     match Persist.decodeSettings text with
+                     | Ok s ->
+                         app.Dispatch(Restored s)
+                         settings <- Model.settings app.Model
+                         Ok()
+                     | Error e -> Error("The saved settings could not be read: " + e + ".")),
+                 (fun text -> app.Dispatch(Notify text)))
 
     member _.App = app
-    member _.Writes = saver.Writes
+    member _.Writes = kept.Writes
 
-    /// Take up what was kept.  A text that cannot be read is kept as `settings.refused` before the next change is written over it.
+    /// Take up what was kept: the settings, and the changes made to the customers.
     member _.Open() =
-        store.Load "settings" (fun r ->
-            match r with
-            | Ok(Some text) ->
-                match Persist.decodeSettings text with
-                | Ok s ->
-                    app.Dispatch(Restored s)
-                    settings <- Model.settings app.Model
-                    saver.Reset stamp
-                | Error e ->
-                    store.Save "settings.refused" text ignore
-                    app.Dispatch(Notify("The saved settings could not be read: " + e + ". They are kept as settings.refused."))
-            | Ok None -> ()
-            | Error e -> app.Dispatch(Notify("The saved settings could not be read: " + e + ".")))
+        kept.Open()
         Persist.Repository.load store (fun r ->
             match r with
             | Ok changes -> app.Dispatch(Reloaded changes)
             | Error e -> app.Dispatch(Notify("The saved customers could not be read: " + e + ".")))
 
     /// The page is being left: what has not been written is written now.
-    member _.Leave() = saver.Flush(fun () -> Persist.encodeSettings settings)
+    member _.Leave() = kept.Leave()
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
 
@@ -81,18 +84,7 @@ type Page() =
         this.Input(KeyDown key) |> ignore
     member _.Size = Vec2.create host.Width host.Height
     member _.Frame(nowMs: float) =
-        let current = Model.settings app.Model
-        if current <> settings then
-            settings <- current
-            stamp <- stamp + 1
-        saver.Observe(stamp, nowMs, fun () -> Persist.encodeSettings settings)
-        match saver.State with
-        | Failed e when told <> e ->
-            told <- e
-            app.Dispatch(Notify("The settings could not be kept: " + e + "."))
-        | Saved when told <> "" ->
-            told <- ""
-        | _ -> ()
+        kept.Frame nowMs
         // what was done to the customers goes to the repository, oldest first, and leaves the outbox
         match app.Model.Outbox with
         | [] -> ()

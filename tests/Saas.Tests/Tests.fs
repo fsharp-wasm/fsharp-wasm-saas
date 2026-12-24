@@ -668,6 +668,15 @@ let persistence =
             Expect.isTrue ((cmp r) |> Array.exists (fun c -> c.Id = 5000)) "the new one"
             Expect.equal r.Outbox [] "and nothing is kept again"
             Expect.equal ((m0 |> send [ select 1; SetStatus Churned; Flushed ]).Outbox) [] "flushed"
+        testCase "a customer that was changed since the page was opened is not replaced by the older record that the store answers with later" <| fun () ->
+            let m0 = signedIn owner |> send [ select 0 ]
+            let c = (Model.selected m0).Value
+            let older = { c with Status = (if c.Status = Active then Trial else Active) }
+            let m = m0 |> send [ SetStatus Churned ] |> send [ Reloaded [ Put older ] ]
+            Expect.equal ((cmp m) |> Array.find (fun x -> x.Id = c.Id)).Status Churned "the change of this session stands"
+            let other = (cmp m0).[5]
+            let m2 = m |> send [ Reloaded [ Put { other with Seats = other.Seats + 7 } ] ]
+            Expect.equal ((cmp m2) |> Array.find (fun x -> x.Id = other.Id)).Seats (other.Seats + 7) "one that was not touched takes what the store had"
         testCase "the settings, the changes and the model that took them up, through a directory of files: what a desktop keeps" <| fun () ->
             let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "saas-" + System.Guid.NewGuid().ToString("N"))
             try
