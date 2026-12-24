@@ -565,4 +565,125 @@ let scene =
             Expect.equal (nodesOf app phone |> Array.filter (fun s -> s.Role = Role.Tab && s.Id.StartsWith "shell/nav/") |> Array.length) 5 "and the five sections are in it"
     ]
 
-let suites : Test list = [ money; auth; plans; customerTests; rowTests; signIn; workspaceModel; scene ]
+// ── what is kept ─────────────────────────────────────────────────
+
+let private answer (run: (Result<'a, string> -> unit) -> unit) : Result<'a, string> =
+    let box : Result<'a, string> option ref = ref None
+    run (fun r -> box.Value <- Some r)
+    match box.Value with Some r -> r | None -> Error "no answer"
+
+let private select (row: int) : Msg = GridState { Grid.start with Selected = Some(row, 0) }
+let private cmp (m: Model) : Customer[] = m.Workspace.Customers
+
+let persistence =
+    testList "What is kept" [
+        testCase "the settings are written and read back, and a text that is not one is refused with a reason" <| fun () ->
+            let s = { Dark = false; ProductEmails = false; WeeklyDigest = true; Subscription = { Plan = Team; Cadence = Yearly } }
+            Expect.equal (Persist.decodeSettings (Persist.encodeSettings s)) (Ok s) "round trip"
+            let why r = (match r with Error e -> e | Ok _ -> "")
+            Expect.stringContains (why (Persist.decodeSettings "nonsense")) "not JSON" "garbage"
+            Expect.stringContains (why (Persist.decodeSettings (Persist.encodeChange (Drop 3)))) "not a saas.settings" "another kind"
+            Expect.stringContains (why (Persist.decodeSettings (FSharp.Wasm.Store.Envelope.wrap "saas.settings" 1 (FSharp.Wasm.Data.JObj [ "plan", FSharp.Wasm.Data.JStr "gold"; "cadence", FSharp.Wasm.Data.JStr "yearly" ])))) "not one that this product knows" "a plan that does not exist"
+        testCase "a customer is written and read back with every field, texts of any kind included; a record that is broken is told why" <| fun () ->
+            let c = { Id = 1801; Name = "Ünïcode \"Quote\" 日本語 😀"; Email = "a@b.co"; Country = "–"; Plan = Team; Seats = 12; Status = Churned; Since = 5; Left = 9 }
+            Expect.equal (Persist.decodeChange (Persist.encodeChange (Put c))) (Ok(Put c)) "an upsert"
+            Expect.equal (Persist.decodeChange (Persist.encodeChange (Drop 7))) (Ok(Drop 7)) "a removal"
+            let broken (j: FSharp.Wasm.Data.Json) = Persist.decodeChange (FSharp.Wasm.Store.Envelope.wrap "saas.customer" 1 j)
+            let why r = (match r with Error e -> e | Ok _ -> "")
+            let json (text: string) = FSharp.Wasm.Data.Json.parse text |> Result.defaultValue FSharp.Wasm.Data.JNull
+            Expect.stringContains (why (broken (json "{\"op\":\"burn\"}"))) "no burn" "an op"
+            Expect.stringContains (why (broken (json "{\"op\":\"upsert\",\"customer\":{\"id\":1,\"plan\":\"pro\",\"status\":\"active\",\"seats\":1,\"since\":99}}"))) "outside the data" "a month that is not there"
+            Expect.stringContains (why (broken (json "{\"op\":\"upsert\",\"customer\":{\"id\":1,\"plan\":\"pro\",\"status\":\"active\",\"seats\":0,\"since\":1}}"))) "at least one seat" "seats"
+            Expect.stringContains (why (broken (json "{\"op\":\"remove\"}"))) "number of the customer" "a removal without a number"
+        testCase "changes laid over the seed: changed ones replace, removed ones are gone, new ones follow in the order of their numbers" <| fun () ->
+            let seed = Customers.make 5 3u
+            let changed = { seed.[1] with Status = Churned; Left = Customers.last }
+            let added2, added1 = { seed.[0] with Id = 8; Name = "Eight" }, { seed.[0] with Id = 6; Name = "Six" }
+            let result = Persist.apply [ Put added2; Put changed; Drop 3; Put added1; Drop 9 ] seed
+            Expect.equal (result |> Array.map (fun c -> c.Id)) [| 1; 2; 4; 5; 6; 8 |] "3 is gone, 6 and 8 follow"
+            Expect.equal result.[1] changed "the changed one is the saved one"
+            Expect.equal (Persist.apply [] seed) seed "nothing changed, the seed"
+            Expect.equal (Persist.apply [ Put seed.[2]; Drop 2 ] seed |> Array.map (fun c -> c.Id)) [| 1; 3; 4; 5 |] "a removal wins over nothing that was there"
+        testCase "the repository keeps one record for each customer in any store, and loads them in the order of the keys; a record that cannot be read stops the load with its key" <| fun () ->
+            let store = FSharp.Wasm.Store.Store.memory ()
+            let c n = { Id = n; Name = "C" + string n; Email = "c" + string n + "@x.co"; Country = "–"; Plan = Pro; Seats = 1; Status = Trial; Since = 35; Left = -1 }
+            for change in [ Put(c 1801); Drop 4; Put(c 1802); Put(c 1801 |> fun x -> { x with Name = "Renamed" }) ] do
+                Expect.equal (answer (Persist.Repository.save store change)) (Ok()) "saved"
+            Expect.equal (answer (store.Keys "") |> Result.map List.length) (Ok 3) "one record for each customer: the later save of 1801 replaced the first"
+            Expect.equal (answer (Persist.Repository.load store)) (Ok [ Put { c 1801 with Name = "Renamed" }; Put(c 1802); Drop 4 ]) "loaded in the order of the keys, which is the order of their text"
+            answer (store.Save "customers/zz" "garbage") |> ignore
+            Expect.isTrue (match answer (Persist.Repository.load store) with Error e -> e.StartsWith "customers/zz: " | Ok _ -> false) "the key says which one"
+            Expect.equal (answer (Persist.Repository.load (FSharp.Wasm.Store.Store.unavailable "no storage"))) (Error "no storage") "a store that is not there is an error, not an empty workspace"
+        testCase "a customer is made from a name and an email: a trial of Pro, selected, and in the outbox; what is missing is said and nothing is made" <| fun () ->
+            let m0 = signedIn owner
+            let n0 = (cmp m0).Length
+            let refused = m0 |> send (typed NewName "Acme") |> send [ AddCustomer ]
+            Expect.equal (cmp refused).Length n0 "no email, no customer"
+            Expect.equal refused.Said "The customer needs an email address." "said"
+            let none = m0 |> send (typed NewEmail "a@b.co") |> send [ AddCustomer ]
+            Expect.equal none.Said "The customer needs a name." "no name"
+            let m = m0 |> send (typed NewName "  Acme Rockets  " @ typed NewEmail "ops@acme.example" @ [ AddCustomer ])
+            Expect.equal (cmp m).Length (n0 + 1) "one more"
+            let c = (cmp m).[n0]
+            Expect.equal (c.Id, c.Name, c.Email, c.Plan, c.Status, c.Since, c.Left) (1801, "Acme Rockets", "ops@acme.example", Pro, Trial, Customers.last, -1) "a trial of Pro, from this month, the name trimmed"
+            Expect.equal (Model.selected m) (Some c) "and it is the selected row"
+            Expect.equal (m.NewName, m.NewEmail) ("", "") "the fields are empty again"
+            Expect.equal m.Outbox [ Put c ] "and it waits to be kept"
+            Expect.equal (m.Search, m.StatusFilter) ("", None) "a filter that would hide it is gone"
+        testCase "the status of the selected customer is changed, and a churned one has left this month; the row stays selected" <| fun () ->
+            let m0 = signedIn owner |> send [ select 0 ]
+            let c0 = (Model.selected m0).Value
+            let target = if c0.Status = Churned then Active else Churned
+            let m = m0 |> send [ SetStatus target ]
+            let c = (cmp m) |> Array.find (fun x -> x.Id = c0.Id)
+            Expect.equal c.Status target "changed"
+            Expect.equal c.Left (if target = Churned then Customers.last else -1) "left this month, or not at all"
+            Expect.equal (Model.selected m |> Option.map (fun x -> x.Id)) (Some c0.Id) "still the same customer on show"
+            Expect.equal m.Outbox [ Put c ] "kept"
+            Expect.equal (m |> send [ SetStatus target ]).Outbox m.Outbox "the same status again is no change: nothing is kept twice"
+        testCase "a customer is removed, and what the viewer may do is nothing" <| fun () ->
+            let m0 = signedIn admin |> send [ select 3 ]
+            let c = (Model.selected m0).Value
+            let m = m0 |> send [ RemoveCustomer ]
+            Expect.equal (cmp m).Length ((cmp m0).Length - 1) "one less"
+            Expect.isFalse ((cmp m) |> Array.exists (fun x -> x.Id = c.Id)) "that one"
+            Expect.equal m.Outbox [ Drop c.Id ] "kept as a removal"
+            Expect.equal (Model.selected m) None "nothing is selected any more"
+            let v = signedIn viewer |> send [ select 0; RemoveCustomer; SetStatus Churned ] |> send (typed NewName "X" @ typed NewEmail "x@y.co" @ [ AddCustomer ])
+            Expect.equal (cmp v).Length (cmp (signedIn viewer)).Length "a viewer changes nothing"
+            Expect.equal v.Outbox [] "and nothing is kept"
+        testCase "what the host had kept is taken up: the settings and the subscription, the customers with their changes; and what is flushed leaves the outbox" <| fun () ->
+            let m0 = signedIn owner
+            let s = { Dark = false; ProductEmails = false; WeeklyDigest = true; Subscription = { Plan = Team; Cadence = Yearly } }
+            let m = m0 |> send [ Restored s ]
+            Expect.equal (m.Preferences.Dark, m.Preferences.ProductEmails, m.Preferences.WeeklyDigest) (false, false, true) "the switches"
+            Expect.equal (m.Subscription, m.Billing) (s.Subscription, Yearly) "what was bought, and the cadence the plans are priced at"
+            Expect.equal m.Outbox [] "taking it up keeps nothing again"
+            let seed = cmp m0
+            let changed = { seed.[7] with Status = Churned; Left = Customers.last }
+            let added = { seed.[0] with Id = 5000; Name = "Back Again" }
+            let r = m0 |> send [ Reloaded [ Put changed; Put added; Drop seed.[2].Id ] ]
+            Expect.equal (cmp r).Length seed.Length "one added, one removed"
+            Expect.equal ((cmp r) |> Array.find (fun c -> c.Id = changed.Id)) changed "the changed one"
+            Expect.isTrue ((cmp r) |> Array.exists (fun c -> c.Id = 5000)) "the new one"
+            Expect.equal r.Outbox [] "and nothing is kept again"
+            Expect.equal ((m0 |> send [ select 1; SetStatus Churned; Flushed ]).Outbox) [] "flushed"
+        testCase "the settings, the changes and the model that took them up, through a directory of files: what a desktop keeps" <| fun () ->
+            let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "saas-" + System.Guid.NewGuid().ToString("N"))
+            try
+                let store = FSharp.Wasm.Store.Store.prefixed "saas/" (FSharp.Wasm.Store.Files.FileStore.create dir)
+                let m = signedIn owner |> send [ select 2; SetStatus Churned ] |> send (typed NewName "Kept Co" @ typed NewEmail "k@kept.example" @ [ AddCustomer; Dark false; Billed Yearly ])
+                for c in List.rev m.Outbox do Expect.equal (answer (Persist.Repository.save store c)) (Ok()) "a change is kept"
+                let settings = { Dark = m.Preferences.Dark; ProductEmails = m.Preferences.ProductEmails; WeeklyDigest = m.Preferences.WeeklyDigest; Subscription = m.Subscription }
+                Expect.equal (answer (store.Save "settings" (Persist.encodeSettings settings))) (Ok()) "settings are kept"
+                // a new run: a fresh model takes up what the files hold
+                let reopened =
+                    match answer (Persist.Repository.load store), answer (store.Load "settings") with
+                    | Ok changes, Ok(Some text) -> fresh () |> send [ Reloaded changes; Restored((Persist.decodeSettings text) |> Result.defaultWith failwith) ]
+                    | a, b -> failwithf "%A %A" a b
+                Expect.equal (cmp reopened) (cmp m) "the same customers, in the same order"
+                Expect.equal reopened.Preferences.Dark false "and the switch"
+            finally (if System.IO.Directory.Exists dir then System.IO.Directory.Delete(dir, true))
+    ]
+
+let suites : Test list = [ money; auth; plans; customerTests; rowTests; signIn; workspaceModel; persistence; scene ]

@@ -13,6 +13,7 @@
     <Compile Include="Auth.fs" />
     <Compile Include="Plans.fs" />
     <Compile Include="Customers.fs" />
+    <Compile Include="Persist.fs" />
     <Compile Include="Model.fs" />
     <Compile Include="Demo.fs" />
     <Compile Include="View.fs" />
@@ -21,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Data/FSharp.Wasm.Data.fsproj" />
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Edit/FSharp.Wasm.Edit.fsproj" />
+    <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Store/FSharp.Wasm.Store.fsproj" />
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Frame/FSharp.Wasm.Frame.fsproj" />
     <ProjectReference Include="../../lib/fsharp-wasm-core/FSharp.Wasm.Icons/FSharp.Wasm.Icons.fsproj" />
     <ProjectReference Include="../../lib/graphics/src/FSharp.Graphics.Tea/FSharp.Graphics.Tea.fsproj" />

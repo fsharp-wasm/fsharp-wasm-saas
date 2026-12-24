@@ -88,6 +88,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: The demo in Chromium
         run: node tests/e2e/saas.mjs
+      - name: What is kept, in Chromium
+        run: node tests/e2e/persist.mjs
 
       - uses: actions/upload-artifact@v7
         with:

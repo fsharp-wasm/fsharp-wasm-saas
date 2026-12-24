@@ -16,6 +16,9 @@ type Field =
     | Password
     | Search
     | Name
+    /// the name and the email of a customer that is being made
+    | NewName
+    | NewEmail
 
 module Field =
     let id (f: Field) : string =
@@ -24,8 +27,10 @@ module Field =
         | Password -> "signin/password"
         | Search -> "customers/search"
         | Name -> "settings/name"
+        | NewName -> "customers/new/name"
+        | NewEmail -> "customers/new/email"
 
-    let ofId (s: string) : Field option = [ Email; Password; Search; Name ] |> List.tryFind (fun f -> id f = s)
+    let ofId (s: string) : Field option = [ Email; Password; Search; Name; NewName; NewEmail ] |> List.tryFind (fun f -> id f = s)
 
 /// What the host gives the product: the workspace that is signed in to (its people, what it uses, what it has bought, its customers).  A real host fetches them after the sign-in; the demo makes them up.
 type Workspace =
@@ -67,6 +72,11 @@ type Model =
       /// the places in `Workspace.Customers` of the rows that the data view shows, in their order
       Rows: int[]
       Search: string
+      /// the customer that is being made
+      NewName: string
+      NewEmail: string
+      /// what was done to the customers and is not yet handed to the host to keep, the newest first (the host takes it with `Flushed`)
+      Outbox: Change list
       StatusFilter: Status option
       Sort: (int * bool) option
       Grid: Grid.State
@@ -108,6 +118,18 @@ type Msg =
     | ProductEmails of bool
     | WeeklyDigest of bool
     | Hovered of string * Vec2 option
+    /// the customer in the two fields is made (a name, and an email that is one)
+    | AddCustomer
+    /// the status of the selected customer
+    | SetStatus of Status
+    | RemoveCustomer
+    /// what the host had kept: the switches and the subscription, the changes made to the customers
+    | Restored of Settings
+    | Reloaded of Change list
+    /// the host has taken what the outbox held
+    | Flushed
+    /// something for the status bar that the host knows (the changes could not be kept)
+    | Notify of string
 
 module Model =
 
@@ -119,10 +141,14 @@ module Model =
     let init (w: Workspace) : Model =
         { User = None; Email = ""; Password = ""; Reveal = false; Failures = 0; Error = None
           Page = Dashboard; Shift = false; Cursor = None; Window = Vec2.zero; Drawer = false; Scroll = 0.0f
-          Workspace = w; Rows = Customers.rows w.Customers "" None None; Search = ""; StatusFilter = None; Sort = None; Grid = Grid.start
+          Workspace = w; Rows = Customers.rows w.Customers "" None None; Search = ""; NewName = ""; NewEmail = ""; Outbox = []; StatusFilter = None; Sort = None; Grid = Grid.start
           Subscription = w.Subscription; Billing = w.Subscription.Cadence; Refused = None
           Preferences = { Name = ""; Dark = true; ProductEmails = true; WeeklyDigest = false }
           Hover = None; Said = "" }
+
+    /// What the host keeps of the model besides the customers: the switches and the subscription.
+    let settings (m: Model) : Settings =
+        { Dark = m.Preferences.Dark; ProductEmails = m.Preferences.ProductEmails; WeeklyDigest = m.Preferences.WeeklyDigest; Subscription = m.Subscription }
 
     /// The customer under the selected cell of the data view.
     let selected (m: Model) : Customer option =
@@ -147,6 +173,8 @@ module Model =
         | Password -> m.Password
         | Search -> m.Search
         | Name -> m.Preferences.Name
+        | NewName -> m.NewName
+        | NewEmail -> m.NewEmail
 
     let private limitOf (f: Field) : int =
         match f with
@@ -154,6 +182,8 @@ module Model =
         | Password -> 128
         | Search -> searchLimit
         | Name -> nameLimit
+        | NewName -> nameLimit
+        | NewEmail -> 254
 
     /// The line of text of a field: its text with the caret and the selection that were last made in it (a field that was not written into yet has its caret at the end).
     let buf (m: Model) (f: Field) : TextBuf =
@@ -172,6 +202,8 @@ module Model =
         | Password -> { m with Password = t; Error = None }
         | Search -> refresh { m with Search = t }
         | Name -> { m with Preferences = { m.Preferences with Name = t } }
+        | NewName -> { m with NewName = t }
+        | NewEmail -> { m with NewEmail = t }
 
     /// What was bought and what was chosen stay when the person goes (a server keeps them); what the person typed and where they were do not.
     let private signedOut (m: Model) : Model =
@@ -201,6 +233,67 @@ module Model =
             | Ok s -> { m with Subscription = s; Refused = None; Said = "Subscribed to " + (Plans.find target).Name + ", " + (if s.Cadence = Yearly then "billed yearly." else "billed monthly.") }
             | Error bs -> { m with Refused = Some(target, bs) }
 
+    // ── customers: made, changed, removed ──
+
+    let private cleared (m: Model) : Model = { m with NewName = ""; NewEmail = ""; Cursor = None }
+
+    /// The data view of the customers as they are now, with the customer `id` selected (nothing when it is not shown: a filter can hide it).
+    let private showing (id: int option) (m: Model) : Model =
+        let m = { m with Rows = Customers.rows m.Workspace.Customers m.Search m.StatusFilter m.Sort; Grid = Grid.start }
+        match id |> Option.bind (fun i -> m.Rows |> Array.tryFindIndex (fun r -> m.Workspace.Customers.[r].Id = i)) with
+        // the row is brought into view: a couple of rows above it, as the grid clamps what lies past its end
+        | Some row -> { m with Grid = { m.Grid with Selected = Some(row, 0); OffsetY = float32 (max 0 (row - 2)) * Grid.metrics.RowHeight } }
+        | None -> m
+
+    let private withCustomers (cs: Customer[]) (m: Model) : Model = { m with Workspace = { m.Workspace with Customers = cs } }
+
+    /// A customer made from the two fields: a trial of the Pro plan that started this month.  What is missing is told in the status bar and nothing is made.
+    let private addCustomer (m: Model) : Model =
+        let name, email = m.NewName.Trim(), m.NewEmail.Trim()
+        if not (can m EditData) then { m with Said = "Your role does not change the customers." }
+        elif name = "" then { m with Said = "The customer needs a name." }
+        elif not (Auth.validEmail email) then { m with Said = "The customer needs an email address." }
+        else
+            let id = (m.Workspace.Customers |> Array.fold (fun top c -> max top c.Id) 0) + 1
+            let customer = { Id = id; Name = name; Email = email; Country = "–"; Plan = Pro; Seats = 1; Status = Trial; Since = Customers.last; Left = -1 }
+            let m = withCustomers (Array.append m.Workspace.Customers [| customer |]) { m with Search = ""; StatusFilter = None; Outbox = Put customer :: m.Outbox }
+            let shown = cleared m |> showing (Some id)
+            { shown with Said = "Added " + name + " as a trial." }
+
+    let private change (f: Customer -> Customer) (said: Customer -> string) (m: Model) : Model =
+        match selected m with
+        | Some c when can m EditData ->
+            let c' = f c
+            if c' = c then m
+            else
+                let cs = m.Workspace.Customers |> Array.map (fun x -> if x.Id = c.Id then c' else x)
+                let shown = withCustomers cs { m with Outbox = Put c' :: m.Outbox } |> showing (Some c.Id)
+                { shown with Said = said c' }
+        | _ -> m
+
+    let private setStatus (s: Status) (m: Model) : Model =
+        change (fun c -> { c with Status = s; Left = (if s = Churned then Customers.last else -1) })
+               (fun c -> c.Name + " is " + (Customers.statusName s).ToLowerInvariant() + ".") m
+
+    let private removeCustomer (m: Model) : Model =
+        match selected m with
+        | Some c when can m EditData ->
+            let cs = m.Workspace.Customers |> Array.filter (fun x -> x.Id <> c.Id)
+            let shown = withCustomers cs { m with Outbox = Drop c.Id :: m.Outbox } |> showing None
+            { shown with Said = "Removed " + c.Name + "." }
+        | _ -> m
+
+    /// What the host had kept, taken up: the switches and the subscription (what is bought is what was bought), or the customers with the changes made to them.
+    let private restored (s: Settings) (m: Model) : Model =
+        { m with
+            Subscription = s.Subscription; Billing = s.Subscription.Cadence
+            Preferences = { m.Preferences with Dark = s.Dark; ProductEmails = s.ProductEmails; WeeklyDigest = s.WeeklyDigest } }
+
+    let private reloaded (changes: Change list) (m: Model) : Model =
+        match changes with
+        | [] -> m
+        | _ -> showing None (withCustomers (Persist.apply changes m.Workspace.Customers) m)
+
     /// A key of the keyboard in a text field: what is not text is the line's (`TextBuf.key`: the arrows, Backspace, Delete, Home, End, Ctrl for a word, Ctrl+A) with the clipboard of the host
     /// (`TextBuf.keyWith`), or the field's own (Enter, Escape).  A hidden password is never put on the clipboard, and not cut.  Typed characters are `Typed`.
     let private pressed (env: Env) (f: Field) (key: string) (m: Model) : Model =
@@ -209,6 +302,7 @@ module Model =
         | Password, "Enter" -> signIn env m
         | Email, "Enter" -> m
         | Search, "Escape" -> store Search (TextBuf.create "") m
+        | NewName, "Enter" | NewEmail, "Enter" -> addCustomer m
         | _, ("Ctrl+C" | "Ctrl+X") when hidden -> m
         | _ -> (match TextBuf.keyWith env.Copy (fun () -> env.Paste f) m.Shift key (buf m f) with Some next -> store f next m | None -> m)
 
@@ -242,6 +336,13 @@ module Model =
         | WeeklyDigest v -> { m with Preferences = { m.Preferences with WeeklyDigest = v } }
         | Hovered(chart, Some p) -> { m with Hover = Some(chart, p) }
         | Hovered(chart, None) -> (match m.Hover with Some(c, _) when c = chart -> { m with Hover = None } | _ -> m)
+        | AddCustomer -> addCustomer m
+        | SetStatus s -> setStatus s m
+        | RemoveCustomer -> removeCustomer m
+        | Restored s -> restored s m
+        | Reloaded changes -> reloaded changes m
+        | Flushed -> { m with Outbox = [] }
+        | Notify text -> { m with Said = text }
 
     /// Where the keyboard focus goes when a message has changed what the page asks for: to the password after a refused sign-in, to the address when the sign-in page comes back.
     let focusRequest (before: Model) (after: Model) : string option =

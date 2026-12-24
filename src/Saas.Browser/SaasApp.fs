@@ -15,6 +15,7 @@ open FSharp.Graphics.Scene
 open FSharp.Graphics.Canvas
 open FSharp.Gui
 open FSharp.Wasm.Edit
+open FSharp.Wasm.Store
 open Saas
 
 /// All mutable state of the page, in one object (a module-level `let mutable` is a wasm global; this keeps it together).
@@ -32,7 +33,39 @@ type Page() =
     do dispatch <- app.Dispatch
     let mutable seen = -1
 
+    // what the product keeps, in the browser's storage: the switches and the subscription as one document that an autosave writes a moment after the last change, the customers that were made,
+    // changed or removed as one record each, written when it happens
+    let store = Browser.Stores.local |> Store.prefixed "saas/"
+    let saver = Autosaver(store, "settings", 300.0, 3000.0, 0)
+    let mutable settings = Model.settings app.Model
+    let mutable stamp = 0
+    let mutable told = ""
+
     member _.App = app
+    member _.Writes = saver.Writes
+
+    /// Take up what was kept.  A text that cannot be read is kept as `settings.refused` before the next change is written over it.
+    member _.Open() =
+        store.Load "settings" (fun r ->
+            match r with
+            | Ok(Some text) ->
+                match Persist.decodeSettings text with
+                | Ok s ->
+                    app.Dispatch(Restored s)
+                    settings <- Model.settings app.Model
+                    saver.Reset stamp
+                | Error e ->
+                    store.Save "settings.refused" text ignore
+                    app.Dispatch(Notify("The saved settings could not be read: " + e + ". They are kept as settings.refused."))
+            | Ok None -> ()
+            | Error e -> app.Dispatch(Notify("The saved settings could not be read: " + e + ".")))
+        Persist.Repository.load store (fun r ->
+            match r with
+            | Ok changes -> app.Dispatch(Reloaded changes)
+            | Error e -> app.Dispatch(Notify("The saved customers could not be read: " + e + ".")))
+
+    /// The page is being left: what has not been written is written now.
+    member _.Leave() = saver.Flush(fun () -> Persist.encodeSettings settings)
     member _.Resize(w: float32, h: float32, r: float32) = host.Resize(w, h, r)
     member _.Input(evt: InputEvent) = host.Input evt
 
@@ -48,6 +81,25 @@ type Page() =
         this.Input(KeyDown key) |> ignore
     member _.Size = Vec2.create host.Width host.Height
     member _.Frame(nowMs: float) =
+        let current = Model.settings app.Model
+        if current <> settings then
+            settings <- current
+            stamp <- stamp + 1
+        saver.Observe(stamp, nowMs, fun () -> Persist.encodeSettings settings)
+        match saver.State with
+        | Failed e when told <> e ->
+            told <- e
+            app.Dispatch(Notify("The settings could not be kept: " + e + "."))
+        | Saved when told <> "" ->
+            told <- ""
+        | _ -> ()
+        // what was done to the customers goes to the repository, oldest first, and leaves the outbox
+        match app.Model.Outbox with
+        | [] -> ()
+        | pending ->
+            app.Dispatch Flushed
+            for change in List.rev pending do
+                Persist.Repository.save store change (fun r -> match r with Error e -> app.Dispatch(Notify("A change of the customers could not be kept: " + e + ".")) | Ok() -> ())
         // the product changes in `app.Dispatch`, which a handler calls; this keeps the picture true whatever calls Dispatch
         if app.Version <> seen then
             seen <- app.Version
@@ -76,7 +128,13 @@ type Page() =
 let private page = Page()
 
 [<CompiledName("start")>]
-let start () : unit = Gfx.init "gfx"
+let start () : unit =
+    Gfx.init "gfx"
+    page.Open()
+
+/// The page is hidden or closed: what the autosave still waits to write is written at once.
+[<CompiledName("onLeave")>]
+let onLeave () : unit = page.Leave()
 
 [<CompiledName("onResize")>]
 let onResize (w: float) (h: float) (ratio: float) : unit = page.Resize(float32 w, float32 h, float32 ratio)
@@ -166,6 +224,17 @@ let boughtPlan () : int = match page.App.Model.Subscription.Plan with Free -> 0 
 
 [<CompiledName("billedYearly")>]
 let billedYearly () : bool = page.App.Model.Subscription.Cadence = Yearly
+
+/// How many customers the workspace has, and how many times the settings were written to the storage.
+[<CompiledName("customerCount")>]
+let customerCount () : int = page.App.Model.Workspace.Customers.Length
+
+/// How many characters the status bar says.
+[<CompiledName("saidLength")>]
+let saidLength () : int = page.App.Model.Said.Length
+
+[<CompiledName("settingsWrites")>]
+let settingsWrites () : int = page.Writes
 
 [<CompiledName("darkTheme")>]
 let darkTheme () : bool = page.App.Model.Preferences.Dark
