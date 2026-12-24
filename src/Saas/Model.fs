@@ -77,6 +77,8 @@ type Model =
       NewEmail: string
       /// what was done to the customers and is not yet handed to the host to keep, the newest first (the host takes it with `Flushed`)
       Outbox: Change list
+      /// the customers that were made, changed or removed in this session: what the host had kept of them is older and does not replace them
+      Touched: Set<int>
       StatusFilter: Status option
       Sort: (int * bool) option
       Grid: Grid.State
@@ -141,7 +143,7 @@ module Model =
     let init (w: Workspace) : Model =
         { User = None; Email = ""; Password = ""; Reveal = false; Failures = 0; Error = None
           Page = Dashboard; Shift = false; Cursor = None; Window = Vec2.zero; Drawer = false; Scroll = 0.0f
-          Workspace = w; Rows = Customers.rows w.Customers "" None None; Search = ""; NewName = ""; NewEmail = ""; Outbox = []; StatusFilter = None; Sort = None; Grid = Grid.start
+          Workspace = w; Rows = Customers.rows w.Customers "" None None; Search = ""; NewName = ""; NewEmail = ""; Outbox = []; Touched = Set.empty; StatusFilter = None; Sort = None; Grid = Grid.start
           Subscription = w.Subscription; Billing = w.Subscription.Cadence; Refused = None
           Preferences = { Name = ""; Dark = true; ProductEmails = true; WeeklyDigest = false }
           Hover = None; Said = "" }
@@ -256,7 +258,7 @@ module Model =
         else
             let id = (m.Workspace.Customers |> Array.fold (fun top c -> max top c.Id) 0) + 1
             let customer = { Id = id; Name = name; Email = email; Country = "–"; Plan = Pro; Seats = 1; Status = Trial; Since = Customers.last; Left = -1 }
-            let m = withCustomers (Array.append m.Workspace.Customers [| customer |]) { m with Search = ""; StatusFilter = None; Outbox = Put customer :: m.Outbox }
+            let m = withCustomers (Array.append m.Workspace.Customers [| customer |]) { m with Search = ""; StatusFilter = None; Outbox = Put customer :: m.Outbox; Touched = m.Touched.Add id }
             let shown = cleared m |> showing (Some id)
             { shown with Said = "Added " + name + " as a trial." }
 
@@ -267,7 +269,7 @@ module Model =
             if c' = c then m
             else
                 let cs = m.Workspace.Customers |> Array.map (fun x -> if x.Id = c.Id then c' else x)
-                let shown = withCustomers cs { m with Outbox = Put c' :: m.Outbox } |> showing (Some c.Id)
+                let shown = withCustomers cs { m with Outbox = Put c' :: m.Outbox; Touched = m.Touched.Add c.Id } |> showing (Some c.Id)
                 { shown with Said = said c' }
         | _ -> m
 
@@ -279,7 +281,7 @@ module Model =
         match selected m with
         | Some c when can m EditData ->
             let cs = m.Workspace.Customers |> Array.filter (fun x -> x.Id <> c.Id)
-            let shown = withCustomers cs { m with Outbox = Drop c.Id :: m.Outbox } |> showing None
+            let shown = withCustomers cs { m with Outbox = Drop c.Id :: m.Outbox; Touched = m.Touched.Add c.Id } |> showing None
             { shown with Said = "Removed " + c.Name + "." }
         | _ -> m
 
@@ -290,9 +292,10 @@ module Model =
             Preferences = { m.Preferences with Dark = s.Dark; ProductEmails = s.ProductEmails; WeeklyDigest = s.WeeklyDigest } }
 
     let private reloaded (changes: Change list) (m: Model) : Model =
-        match changes with
+        // a customer that was changed since the page was opened is what the person made of it; the record that the store had is older
+        match changes |> List.filter (fun c -> not (m.Touched.Contains(Persist.idOf c))) with
         | [] -> m
-        | _ -> showing None (withCustomers (Persist.apply changes m.Workspace.Customers) m)
+        | older -> showing None (withCustomers (Persist.apply older m.Workspace.Customers) m)
 
     /// A key of the keyboard in a text field: what is not text is the line's (`TextBuf.key`: the arrows, Backspace, Delete, Home, End, Ctrl for a word, Ctrl+A) with the clipboard of the host
     /// (`TextBuf.keyWith`), or the field's own (Enter, Escape).  A hidden password is never put on the clipboard, and not cut.  Typed characters are `Typed`.
