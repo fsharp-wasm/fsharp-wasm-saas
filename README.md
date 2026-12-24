@@ -67,18 +67,22 @@ rate has been measured yet.
 | `src/Saas` | the product as a library: `Money`, `Auth`, `Plans`, `Customers`, `Model` (the page, the form, the workspace, the update), `View` (the scene), `Demo` (the made-up identity and workspace), `App` |
 | `src/Saas.Browser` | the module: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Saas.Tests` | the product, the model and the scene under .NET (what a click on a place of the resolved scene does) |
-| `tests/e2e/saas.mjs` | the compiled module in Chromium: the whole walk from the sign-in to the sign-out, on a desktop and on a phone |
+| `tests/e2e/saas.mjs`, `tests/e2e/persist.mjs` | the compiled module in Chromium: the whole walk from the sign-in to the sign-out, on a desktop and on a phone; what is kept and taken up again after a reload |
 | `lib/*` | submodules: graphics (the scene graph, charts, the canvas host), gui (the widgets and the shell), runtime (the glue), core (the base library), wasmecto (the test framework) |
 
 ## Not yet
 
-- There is **no server**. The identity and the data come in through functions the host gives (`Env`), the demo gives made-up ones, and what was done (a plan bought, a name changed) is in the browser's memory and gone
-  with the page. A real provider answers later than a page can wait: that asks for a host that runs commands (`Host` of `FSharp.Gui` has none yet), and the demo's provider answers at once.
+- There is **no server**. The identity and the data come in through functions the host gives (`Env`), the demo gives made-up ones. What a person set and bought (the switches, the plan, how it is billed) and what was done to
+  the customers are kept in the browser's `localStorage` (2026-12-24, `FSharp.Wasm.Store`: one document for the settings, one record for each changed customer, `Persist.Repository`), so they are there after a reload
+  and before anybody signs in; the display name, the sign-in and the demo's seed are not kept, and the data of one browser is not the data of another. The same `Store` is a directory of files under .NET and SurrealDB
+  over HTTP (`Surreal.store`, checked against the embedded engine of its Node package, not a server): the product has not been wired to either. A real provider answers later than a page can wait: that asks for a host
+  that runs commands (`Host` of `FSharp.Gui` has none yet; the page takes the answers of the store through `Dispatch` for now), and the demo's provider answers at once.
 - **Sign-up, a forgotten password, two-factor and an invitation** are not built; neither is a payment (a plan is bought by pressing a button).
 - The module is a canvas, so what a screen reader reads is the semantic tree (roles, names, values, a live region for the sign-in error), which is built and tested, **not yet put into the page** as an accessible
   DOM beside the canvas.
 - A label does not wrap (`FSharp.Gui` has no paragraph widget): the texts are written short. The centre of the donut shows `1800` where the rest of the page says `1,800` (the plot of `FSharp.Graphics` formats it).
-- Customers cannot be added, edited or deleted; a row is selected and shown, not opened.
+- A customer can be added (a name and an email: a trial of Pro that started this month), have its status changed and be removed, by who may edit data. Nothing else of a customer is edited (the plan, the seats, the
+  country, the email), and a row is selected and shown, not opened. The changes are kept one record each and read back one after the other, which is for the changes of a workspace made by hand and not for thousands.
 - On a phone the customer grid scrolls sideways (its columns are wider than the window); the navigation, the cards and the forms are laid out for the narrow window, the grid is not narrower.
 
 ## Contributing
@@ -86,7 +90,7 @@ rate has been measured yet.
 Welcome. [CONTRIBUTING](https://github.com/fsharp-wasm/.github/blob/develop/CONTRIBUTING.md) is the organisation's guide and [AGENTS.md](AGENTS.md) says how the platform is worked on (the compiler comes first: a
 fault found here is fixed in the compiler, not worked around here).
 
-- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/saas.mjs` for the compiled module in Chromium.
+- **Run the tests:** `bash build/test.sh` (under .NET); `node tests/e2e/saas.mjs` and `node tests/e2e/persist.mjs` for the compiled module in Chromium.
 - **A good first contribution:** a permission or a plan limit with a test that states it (`tests/Saas.Tests`); or one of the things above that are not there yet.
 - **A change** goes to `develop` as a pull request, with a test that fails without it. Open an issue first for anything larger than a fix.
 

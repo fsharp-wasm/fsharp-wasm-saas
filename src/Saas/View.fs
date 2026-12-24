@@ -185,13 +185,31 @@ module View =
         let count = Label.view ui Label.Muted (Format.count (int64 m.Rows.Length) + " of " + Format.count (int64 cs.Length) + " customers")
         let export = button ui "customers/export" "Export CSV" Button.Secondary ValueNone (m.Rows.Length > 0) Export
         let bar = if phone then column { gap 8; child search; child chips; child export; child count } else row { gap 12; align Center; child search; child chips; child export; child count }
-        let barH = measure ui bar
+        // who may change the customers can make one: a name and an email, and the button
+        let editor = Model.can m EditData
+        let make =
+            if not editor then Empty
+            else
+                let fw = if phone then w else 230.0f
+                let name = input ui m NewName "New customer's name" "Name" m.NewName fw
+                let email = input ui m NewEmail "New customer's email" "Email" m.NewEmail fw
+                let add = button ui "customers/add" "Add customer" Button.Primary ValueNone (m.NewName.Trim() <> "" && Auth.validEmail (m.NewEmail.Trim())) AddCustomer
+                if phone then column { gap 8; child name; child email; child add } else row { gap 12; align Center; child name; child email; child add }
+        let barH = measure ui bar + (if editor then spacing + measure ui make else 0.0f)
         let detail =
             match Model.selected m with
             | Some c ->
-                column { gap 2
+                let status (label: string) (s: Status) = button ui ("customers/set/" + label) label (if c.Status = s then Button.Primary else Button.Secondary) ValueNone (editor && c.Status <> s) (SetStatus s)
+                let actions =
+                    if not editor then Empty
+                    else row { gap 8; align Center
+                               child (Label.view ui Label.Muted "Status")
+                               children [ status "Active" Active; status "Trial" Trial; status "Churned" Churned ]
+                               child (button ui "customers/remove" "Remove" Button.Danger ValueNone true RemoveCustomer) }
+                column { gap 6
                          child (Label.view ui Label.Heading c.Name)
-                         child (Label.view ui Label.Muted (c.Email + (if c.Left >= 0 then "  ·  left in " + Customers.monthLabel c.Left else ""))) }
+                         child (Label.view ui Label.Muted (c.Email + (if c.Left >= 0 then "  ·  left in " + Customers.monthLabel c.Left else "")))
+                         child actions }
             | None -> Label.view ui Label.Muted (if m.Rows.Length = 0 then "No customer matches." else "Select a row to see the customer; press a column to sort by it.")
         let detailH = max 44.0f (measure ui detail)
         let gridH = max 120.0f (a.H - 2.0f * pad - barH - detailH - 2.0f * spacing)
@@ -208,7 +226,7 @@ module View =
                       Cell = (fun r c -> let customer = cs.[m.Rows.[r]] in { Text = Customers.cell customer c; Muted = (c = 3 && Customers.mrr customer = 0L); Left = (c <> 2 && c <> 3) })
                       OnState = (fun s -> ui.Send(GridState s))
                       OnToggleRow = ignore; OnToggleCol = ignore; OnOpen = (fun _ _ -> ()) }
-        shift pad pad (column { gap spacing; child bar; child grid; child detail })
+        shift pad pad (column { gap spacing; child bar; child make; child grid; child detail })
 
     // ── plans ────────────────────────────────────────────────────────────────
 
