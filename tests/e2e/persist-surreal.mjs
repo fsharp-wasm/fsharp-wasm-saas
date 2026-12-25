@@ -1,13 +1,16 @@
 // End-to-end: the SaaS demo keeps what it keeps in SurrealDB when the address says so (?store=surreal), from a real browser, over HTTP, into the real engine (the embedded engine of the Node
 // package, behind the shim of fsharp-wasm-core: tools/surreal).  The database starts empty (a table that was never written to is an error to SurrealDB 3, and the page must start anyway),
 // the settings and a customer are documents of the database and not of the browser's storage, and a reload takes them from there.
-//   bash build/build.sh && node tests/e2e/persist-surreal.mjs          (needs `npm install` in lib/fsharp-wasm-core/tools/surreal once)
+//   bash build/build.sh && FSHARP_WASM_CORE_DIR=../fsharp-wasm-core node tests/e2e/persist-surreal.mjs     (a checkout of fsharp-wasm-core: the shim is a tool of it, not a package)
 import { fileURLToPath } from 'node:url';
+import { resolve as resolvePath } from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
+import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
 
-const shimDir = fileURLToPath(new URL('../../lib/fsharp-wasm-core/tools/surreal/', import.meta.url));
+const core = process.env.FSHARP_WASM_CORE_DIR;
+if (!core || !existsSync(`${core}/tools/surreal/shim.mjs`)) { console.error('FSHARP_WASM_CORE_DIR must name a checkout of fsharp-wasm-core (the SurrealDB shim is its tools/surreal)'); process.exit(2); }
+const shimDir = `${resolvePath(core, 'tools/surreal')}/`;
 if (!existsSync(`${shimDir}node_modules/surrealdb`)) execSync('npm install --no-audit --no-fund', { cwd: shimDir, stdio: 'ignore' });
 const PORT = 8172, TOKEN = 'e2e-token', NS = 'e2e', DB = 'saas';
 const shim = spawn('node', ['shim.mjs', String(PORT)], { cwd: shimDir, env: { ...process.env, SURREAL_TOKEN: TOKEN }, stdio: ['ignore', 'pipe', 'inherit'] });
