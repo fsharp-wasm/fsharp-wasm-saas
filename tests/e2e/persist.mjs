@@ -2,7 +2,7 @@
 // changed or removed is a record of its own.  A reload brings them back before anybody signs in; a text that cannot be read is told, kept, and not written over.
 //   bash build/build.sh && node tests/e2e/persist.mjs
 import { fileURLToPath } from 'node:url';
-import { serve, launch, checker } from '../../lib/runtime/tests/e2e/lib.mjs';
+import { serve, launch, checker } from '@fsharp-wasm/runtime/testing';
 
 const { server, base } = await serve(fileURLToPath(new URL('../..', import.meta.url)));
 const { check, failures } = checker();

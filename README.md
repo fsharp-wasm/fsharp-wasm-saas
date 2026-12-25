@@ -46,18 +46,19 @@ do not fit Free) and as an admin (the buttons are off); **Customers**: type in t
 
 ## Build and run
 
-```bash
-git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-source build/env.sh                      # FSHARP_WASM_CORE_DIR, FSHARP_GRAPHICS_DIR
+No submodules: the platform's libraries are NuGet packages (`FSharp.Wasm.*`, `FSharp.Graphics.*`, `FSharp.Gui`, `Wasmecto`, `FSharpWasmRuntime`, one version for all, `FwVersion` in `Directory.Build.targets`) and the glue of the runtime is the npm package `@fsharp-wasm/runtime`.
 
-bash build/test.sh                       # the tests, under .NET
-bash build/build.sh                      # compile to WebAssembly GC: dist/SaasApp.wasm
-bash build/serve.sh                      # http://127.0.0.1:8080/web/
-node tests/e2e/saas.mjs                  # the module driven in Chromium (npm install first; SAAS_SHOTS=<dir> writes a screenshot of each page)
+```bash
+git clone https://github.com/fsharp-wasm/fsharp-wasm-saas.git && cd fsharp-wasm-saas
+dotnet run --project tests/Saas.Tests -c Release   # the tests, under .NET
+bash build/build.sh                                # compile to WebAssembly GC: dist/SaasApp.wasm (the compiler is the tool of .config/dotnet-tools.json; wasm-tools on the PATH)
+npm install                                        # the glue of the runtime and the helper of the end-to-end tests
+bash build/serve.sh                                # http://127.0.0.1:8080/web/
+node tests/e2e/saas.mjs                            # the module driven in Chromium (SAAS_SHOTS=<dir> writes a screenshot of each page)
 ```
 
-The compiler is not part of this repository: `build/build.sh` takes a release binary (`FSHARP_WASM_BIN`) or a checkout of [fsharp-wasm](https://github.com/fsharp-wasm/fsharp-wasm) (`FSHARP_WASM_DIR`, with
-`FSHARP_COMPILER` as the compiler's README says). `wasm-tools` must be on the `PATH`.
+To try a change of a layer (the core, the scene graph, the GUI layer, the runtime) in this application before it is released: `bash fsharp-wasm-core/tools/fw/feed.sh` packs the checkouts beside it into a local feed, and
+`dotnet build -p:FwVersion=<what it printed> -p:RestoreAdditionalProjectSources=<feed>` builds against it.
 
 Measured 2026-12-18: 63 tests under .NET, 38 checks of the compiled module in Chromium, the module 492 141 bytes uncompressed. The checks include that a pass of the update takes under 50 ms; no frame
 rate has been measured yet.
@@ -68,7 +69,6 @@ rate has been measured yet.
 | `src/Saas.Browser` | the module: the exports that `runtime/gfx.js` calls, and the counts and places the tests read |
 | `tests/Saas.Tests` | the product, the model and the scene under .NET (what a click on a place of the resolved scene does) |
 | `tests/e2e/saas.mjs`, `tests/e2e/persist.mjs`, `tests/e2e/persist-surreal.mjs` | the compiled module in Chromium: the whole walk from the sign-in to the sign-out, on a desktop and on a phone; what is kept and taken up again after a reload |
-| `lib/*` | submodules: graphics (the scene graph, charts, the canvas host), gui (the widgets and the shell), runtime (the glue), core (the base library), wasmecto (the test framework) |
 
 ## Not yet
 

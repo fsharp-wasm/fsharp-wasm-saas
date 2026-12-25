@@ -5,67 +5,31 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  # the compiler the module is built with (a fsharp-wasm revision; replace by a release binary when there is one)
-  COMPILER_REF: 18cafd4d1d0a0e4ec9bb7a0aa6516b9f97a0deb0
-
 jobs:
-  # The application under .NET: it builds, and its suites pass.
+  # The application under .NET: it restores the platform's packages from nuget.org (no submodules), builds, and its suites pass.
   dotnet:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - name: Submodules
-        run: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - name: Build
-        run: source build/env.sh && dotnet build FSharp.Wasm.Saas.slnx -c Release
+        run: dotnet build FSharp.Wasm.Saas.slnx -c Release
       - name: Tests
-        run: source build/env.sh && dotnet run --project tests/Saas.Tests -c Release --no-build
+        run: dotnet run --project tests/Saas.Tests -c Release --no-build
 
-  # The module as WebAssembly GC: compiled by fsharp-wasm, driven in Chromium.
+  # The module as WebAssembly GC: compiled by fsharp-wasm (the .NET tool of .config/dotnet-tools.json), driven in Chromium.
   wasm:
     runs-on: ubuntu-24.04   # Playwright does not support chromium on ubuntu-latest (26.04) yet
     steps:
       - uses: actions/checkout@v6
-      - name: Submodules
-        run: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core lib/wasmecto
-
-      - name: Compiler checkout
-        uses: actions/checkout@v6
-        with:
-          repository: fsharp-wasm/fsharp-wasm
-          ref: ${{ env.COMPILER_REF }}
-          path: compiler
-      - name: Compiler submodules
-        run: git -C compiler submodule update --init --depth 1 vendor/Fable vendor/fsharp core
-
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-
-      # vendor/fsharp pins the 10.0.3xx SDK band (no roll-forward): 10.0.303 builds the patched F# compiler.  The build is cached
-      # per revision of that submodule (the compiler's own CI does the same).
-      - name: Patched F# compiler (cache)
-        id: fsc
-        uses: actions/cache@v5
-        with:
-          path: compiler/vendor/fsharp/artifacts/bin/fsc/Release/net10.0
-          key: fsc-${{ runner.os }}-${{ hashFiles('compiler/.gitmodules') }}-${{ env.COMPILER_REF }}
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: |
-            10.0.303
-            10.0.x
-      - name: Patched F# compiler (build)
-        if: steps.fsc.outputs.cache-hit != 'true'
-        working-directory: compiler/vendor/fsharp
-        run: |
-          mkdir -p artifacts
-          ./build/build.sh -c Release
-          test -f artifacts/bin/fsc/Release/net10.0/fsc.dll
+          dotnet-version: '10.0.x'
 
       # a fixed version (the one the checks were made with); no call to the GitHub API, whose unauthenticated limit failed this step on main
       - name: Install wasm-tools
@@ -77,12 +41,9 @@ jobs:
           wasm-tools --version
 
       - name: Build SaasApp.wasm
-        env:
-          FSHARP_WASM_DIR: ${{ github.workspace }}/compiler
-          FSHARP_COMPILER: ${{ github.workspace }}/compiler/vendor/fsharp/artifacts/bin/fsc/Release/net10.0/fsc.dll
         run: bash build/build.sh
 
-      - name: Install Playwright and Chromium
+      - name: Install the glue and Playwright with Chromium
         run: |
           npm install --ignore-scripts
           npx playwright install --with-deps chromium
@@ -90,10 +51,18 @@ jobs:
         run: node tests/e2e/saas.mjs
       - name: What is kept, in Chromium
         run: node tests/e2e/persist.mjs
+
+      # the SurrealDB shim is a tool of fsharp-wasm-core, not a package: a checkout of it, for this one step
+      - name: Core checkout (the SurrealDB shim)
+        uses: actions/checkout@v6
+        with:
+          repository: fsharp-wasm/fsharp-wasm-core
+          ref: main
+          path: core
       - name: The same against SurrealDB (the embedded engine of its Node package), in Chromium
         run: |
-          npm install --prefix lib/fsharp-wasm-core/tools/surreal --no-audit --no-fund
-          node tests/e2e/persist-surreal.mjs
+          npm install --prefix core/tools/surreal --no-audit --no-fund
+          FSHARP_WASM_CORE_DIR="$PWD/core" node tests/e2e/persist-surreal.mjs
 
       - uses: actions/upload-artifact@v7
         with:
