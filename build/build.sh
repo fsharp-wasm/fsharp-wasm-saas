@@ -22,6 +22,6 @@ dotnet tool restore > /dev/null
 mkdir -p "$OUT"
 # the compiler wants the reference assemblies of the project references on disk
 dotnet build src/Saas/Saas.fsproj -c Release --nologo -v q > /dev/null
-dotnet fsharp-wasm src/Saas.Browser --outDir "$OUT" --noCache
+${FW_WASM:-dotnet fsharp-wasm} src/Saas.Browser --outDir "$OUT" --noCache
 wasm-tools validate "$OUT/SaasApp.wasm" --features all
 echo "built: $OUT/SaasApp.wasm ($(wc -c < "$OUT/SaasApp.wasm") bytes)"
